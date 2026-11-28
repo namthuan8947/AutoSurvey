@@ -1,6 +1,6 @@
-// Must evaluate sequentially (1 at a time) because survey.vlu.edu.vn VoteIndex.aspx
-// has a server-side static state race condition when multiple requests overlap!
-const EVAL_CONCURRENCY = 1;
+const STREAM_BATCH_SIZE = 10;
+const PREF_MODE_KEY = "vlu_survey_rating_mode";
+const PREF_COMMENT_KEY = "vlu_survey_custom_comment";
 
 const state = {
   username: "",
@@ -9,6 +9,7 @@ const state = {
   surveys: [],
   expandedCourses: new Set(),
   busy: false,
+  abortController: null,
 };
 
 const els = {
@@ -27,6 +28,7 @@ const els = {
   customComment: document.getElementById("customComment"),
   btnAutoAll: document.getElementById("btnAutoAll"),
   pendingBtnCount: document.getElementById("pendingBtnCount"),
+  btnStop: document.getElementById("btnStop"),
   btnCheckStatuses: document.getElementById("btnCheckStatuses"),
   btnRescan: document.getElementById("btnRescan"),
   progressWrap: document.getElementById("progressWrap"),
@@ -43,18 +45,40 @@ const els = {
   pingText: document.getElementById("pingText"),
 };
 
+// Restore non-sensitive rating preferences from localStorage
+try {
+  const savedMode = localStorage.getItem(PREF_MODE_KEY);
+  if (savedMode && ["max", "high", "random_4_5"].includes(savedMode)) {
+    els.ratingMode.value = savedMode;
+  }
+  const savedComment = localStorage.getItem(PREF_COMMENT_KEY);
+  if (savedComment !== null) {
+    els.customComment.value = savedComment;
+  }
+} catch (_) {}
+
+els.ratingMode.addEventListener("change", () => {
+  try {
+    localStorage.setItem(PREF_MODE_KEY, els.ratingMode.value);
+  } catch (_) {}
+});
+
+els.customComment.addEventListener("input", () => {
+  try {
+    localStorage.setItem(PREF_COMMENT_KEY, els.customComment.value);
+  } catch (_) {}
+});
+
 async function measurePing() {
   lastPingAt = Date.now();
   els.pingText.textContent = "Ping: đang đo...";
   els.pingDot.className = "ping-dot";
   try {
-    // 1) Measure Browser <-> Web Server RTT via lightweight /api/health
     const t0 = performance.now();
     const rHealth = await fetch("/api/health", { cache: "no-store" });
     const webMs = Math.round(performance.now() - t0);
     if (!rHealth.ok) throw new Error("health failed");
 
-    // 2) Measure Web Server <-> online.vlu.edu.vn TCP RTT via /api/ping
     const rPing = await fetch("/api/ping", { cache: "no-store" });
     const dPing = await rPing.json();
     const vluMs = dPing.vlu_ms;
@@ -87,10 +111,9 @@ async function loadAppVersion() {
       if (data.region) parts.push(data.region);
       els.appVersion.textContent = parts.join(" · ");
     }
-  } catch (_) {
-    // Keep fallback version badge text
-  }
+  } catch (_) {}
 }
+
 let lastPingAt = 0;
 loadAppVersion();
 measurePing();
@@ -109,6 +132,12 @@ els.togglePwd.addEventListener("click", () => {
 els.btnClearLog.addEventListener("click", () => {
   els.logList.innerHTML = "";
   els.logCard.classList.add("hidden");
+});
+
+els.btnStop.addEventListener("click", () => {
+  if (state.abortController) {
+    state.abortController.abort();
+  }
 });
 
 function addLog(message, type = "info") {
@@ -145,7 +174,7 @@ function isRunnableStatus(status) {
 function statusBadgeHtml(survey) {
   const map = {
     pending: ["badge-pending", survey.status_label || "Chưa đánh giá"],
-    running: ["badge-running", "Đang đánh giá..."],
+    running: ["badge-running", "Đang xử lý..."],
     voted: ["badge-voted", survey.status_label || "Đã đánh giá"],
     expired: ["badge-expired", survey.status_label || "Hết hạn"],
     not_in_course: ["badge-error", survey.status_label || "Không có đợt"],
@@ -188,6 +217,7 @@ function renderSurveys() {
   els.btnAutoAll.disabled = state.busy || runnable === 0;
   els.btnCheckStatuses.disabled = state.busy || total === 0;
   els.btnRescan.disabled = state.busy;
+  els.btnStop.classList.toggle("hidden", !state.abortController);
 
   if (total === 0) {
     els.emptyState.classList.remove("hidden");
@@ -320,6 +350,29 @@ function renderSurveys() {
   });
 }
 
+async function readNdjsonStream(resp, onEvent) {
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      onEvent(JSON.parse(trimmed));
+    }
+  }
+
+  if (buffer.trim()) {
+    onEvent(JSON.parse(buffer.trim()));
+  }
+}
+
 async function scanAccount() {
   if (state.busy) return;
   showError("");
@@ -345,7 +398,6 @@ async function scanAccount() {
     state.studentName = data.student_name;
     state.surveys = data.surveys || [];
 
-    // Auto-expand if there is only 1 course
     const groups = groupSurveysByCourse(state.surveys);
     if (groups.length === 1) {
       state.expandedCourses.add(groups[0].key);
@@ -357,7 +409,7 @@ async function scanAccount() {
 
     const pending = state.surveys.filter((s) => isRunnableStatus(s.status)).length;
     addLog(
-      `Đăng nhập thành công (${data.student_name}). Tìm thấy ${state.surveys.length} phiếu khảo sát (${pending} chưa đánh giá).`,
+      `Đăng nhập thành công (${data.student_name}). Tìm thấy ${state.surveys.length} phiếu khảo sát (${pending} cần xử lý).`,
       "ok"
     );
   } catch (err) {
@@ -371,11 +423,11 @@ async function scanAccount() {
   }
 }
 
-async function evaluateOne(idx, skipBusyToggle = false) {
+async function evaluateOne(idx) {
   const s = state.surveys[idx];
-  if (!s || !isRunnableStatus(s.status)) return false;
+  if (!s || !isRunnableStatus(s.status) || state.busy) return false;
 
-  if (!skipBusyToggle) state.busy = true;
+  state.busy = true;
   s.status = "running";
   renderSurveys();
 
@@ -407,7 +459,7 @@ async function evaluateOne(idx, skipBusyToggle = false) {
     addLog(`✗ ${s.professor_name}: ${err.message}`, "err");
     return false;
   } finally {
-    if (!skipBusyToggle) state.busy = false;
+    state.busy = false;
     renderSurveys();
   }
 }
@@ -415,11 +467,14 @@ async function evaluateOne(idx, skipBusyToggle = false) {
 async function evaluateBatch(indices, label = "tất cả") {
   if (state.busy || indices.length === 0) return;
 
+  const controller = new AbortController();
+  state.abortController = controller;
   state.busy = true;
   els.progressWrap.classList.remove("hidden");
+
   let completed = 0;
   let success = 0;
-  let cursor = 0;
+  let aborted = false;
 
   const updateProgress = () => {
     const pct = Math.round((completed / indices.length) * 100);
@@ -430,36 +485,173 @@ async function evaluateBatch(indices, label = "tất cả") {
   updateProgress();
   renderSurveys();
 
-  async function worker() {
-    while (cursor < indices.length) {
-      const idx = indices[cursor++];
-      const ok = await evaluateOne(idx, true);
-      completed += 1;
-      if (ok) success += 1;
-      updateProgress();
+  try {
+    for (let start = 0; start < indices.length; start += STREAM_BATCH_SIZE) {
+      if (controller.signal.aborted) {
+        aborted = true;
+        break;
+      }
+      const chunk = indices.slice(start, start + STREAM_BATCH_SIZE).map((idx) => ({
+        idx,
+        url: state.surveys[idx].url,
+      }));
+
+      const resp = await fetch("/api/evaluate-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: chunk,
+          mode: els.ratingMode.value,
+          custom_comment: els.customComment.value.trim(),
+        }),
+        signal: controller.signal,
+      });
+
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+
+      await readNdjsonStream(resp, (ev) => {
+        const s = state.surveys[ev.idx];
+        if (!s) return;
+        if (ev.event === "start") {
+          s.status = "running";
+          renderSurveys();
+        } else if (ev.event === "result") {
+          completed += 1;
+          if (ev.ok) {
+            success += 1;
+            s.status = "voted";
+            s.status_label = "Đã đánh giá";
+            addLog(`✓ ${s.professor_name} (${s.course_type || s.sid}): ${ev.message}`, "ok");
+          } else {
+            s.status = ev.status || "error";
+            s.status_label = ev.message || "Thất bại";
+            addLog(`✗ ${s.professor_name}: ${s.status_label}`, "err");
+          }
+          updateProgress();
+          renderSurveys();
+        }
+      });
     }
+  } catch (err) {
+    if (err.name === "AbortError") {
+      aborted = true;
+    } else {
+      addLog(`Lỗi luồng đánh giá: ${err.message}`, "err");
+    }
+  } finally {
+    // Reset any still-running item back to pending if aborted mid-flight
+    state.surveys.forEach((s) => {
+      if (s.status === "running") {
+        s.status = "pending";
+        s.status_label = "Chưa đánh giá";
+      }
+    });
+    state.abortController = null;
+    state.busy = false;
+    renderSurveys();
   }
 
-  const workers = Array.from(
-    { length: Math.min(EVAL_CONCURRENCY, indices.length) },
-    () => worker()
-  );
-  await Promise.all(workers);
+  if (aborted) {
+    els.progressText.textContent = `Đã dừng tại ${completed} / ${indices.length} phiếu (Thành công: ${success}).`;
+    addLog(`Đã dừng theo yêu cầu (${success}/${indices.length} phiếu đã lưu).`, "err");
+    return;
+  }
 
-  state.busy = false;
   els.progressText.textContent = `Hoàn tất (${label}): ${success} / ${indices.length} phiếu thành công! Đang kiểm tra lại từ VLU...`;
   addLog(
     `Hoàn tất đánh giá (${label}): ${success}/${indices.length} phiếu thành công. Đang xác nhận lại trên VLU...`,
     success === indices.length ? "ok" : "err"
   );
-  renderSurveys();
 
-  // Re-scan from online.vlu.edu.vn to confirm the course survey lock is completely cleared
   if (state.username && state.password) {
     await scanAccount();
     if (state.surveys.length === 0) {
       els.progressText.textContent = "Đã hoàn thành 100% — tất cả môn học đã mở khóa điểm!";
     }
+  }
+}
+
+async function checkAllStatusesSequentially() {
+  if (state.busy || state.surveys.length === 0) return;
+
+  const controller = new AbortController();
+  state.abortController = controller;
+  state.busy = true;
+  els.progressWrap.classList.remove("hidden");
+
+  const total = state.surveys.length;
+  let doneCount = 0;
+  let aborted = false;
+
+  els.progressText.textContent = `Đang kiểm tra trạng thái 0 / ${total}...`;
+  els.progressFill.style.width = "0%";
+  renderSurveys();
+
+  try {
+    const allIndices = state.surveys.map((_, idx) => idx);
+    for (let start = 0; start < allIndices.length; start += STREAM_BATCH_SIZE) {
+      if (controller.signal.aborted) {
+        aborted = true;
+        break;
+      }
+      const chunk = allIndices.slice(start, start + STREAM_BATCH_SIZE).map((idx) => ({
+        idx,
+        url: state.surveys[idx].url,
+      }));
+
+      const resp = await fetch("/api/status-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: chunk }),
+        signal: controller.signal,
+      });
+
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+      await readNdjsonStream(resp, (ev) => {
+        const s = state.surveys[ev.idx];
+        if (!s) return;
+        if (ev.event === "start") {
+          s.status = "running";
+          renderSurveys();
+        } else if (ev.event === "result") {
+          doneCount += 1;
+          s.status = ev.status || "error";
+          s.status_label = ev.status_label || "Lỗi";
+          els.progressText.textContent = `Đang kiểm tra trạng thái ${doneCount} / ${total}...`;
+          els.progressFill.style.width = `${Math.round((doneCount / total) * 100)}%`;
+          renderSurveys();
+        }
+      });
+    }
+  } catch (err) {
+    if (err.name === "AbortError") {
+      aborted = true;
+    } else {
+      addLog(`Lỗi kiểm tra trạng thái: ${err.message}`, "err");
+    }
+  } finally {
+    state.surveys.forEach((s) => {
+      if (s.status === "running") {
+        s.status = "pending";
+        s.status_label = "Chưa đánh giá";
+      }
+    });
+    state.abortController = null;
+    state.busy = false;
+    renderSurveys();
+  }
+
+  const voted = state.surveys.filter((x) => x.status === "voted").length;
+  const pending = state.surveys.filter((x) => isRunnableStatus(x.status)).length;
+  if (aborted) {
+    els.progressText.textContent = `Đã dừng kiểm tra (${doneCount}/${total}).`;
+    addLog(`Đã dừng kiểm tra trạng thái tại ${doneCount}/${total}.`, "err");
+  } else {
+    els.progressText.textContent = `Đã kiểm tra xong: ${voted} đã đánh giá, ${pending} chưa đánh giá.`;
+    addLog(`Kiểm tra chi tiết: ${voted}/${total} đã đánh giá, ${pending} chưa đánh giá.`, "ok");
   }
 }
 
@@ -469,53 +661,6 @@ els.loginForm.addEventListener("submit", (e) => {
   state.password = els.password.value;
   scanAccount();
 });
-
-async function checkAllStatusesSequentially() {
-  if (state.busy || state.surveys.length === 0) return;
-  state.busy = true;
-  els.progressWrap.classList.remove("hidden");
-  const total = state.surveys.length;
-  let doneCount = 0;
-
-  els.progressText.textContent = `Đang kiểm tra trạng thái 0 / ${total}...`;
-  els.progressFill.style.width = "0%";
-  renderSurveys();
-
-  for (let i = 0; i < total; i++) {
-    const s = state.surveys[i];
-    s.status = "running";
-    renderSurveys();
-    try {
-      const resp = await fetch("/api/status", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: s.url }),
-      });
-      const data = await resp.json();
-      if (resp.ok && data.ok) {
-        s.status = data.status;
-        s.status_label = data.status_label;
-      } else {
-        s.status = "error";
-        s.status_label = data.error || "Lỗi kiểm tra";
-      }
-    } catch (err) {
-      s.status = "error";
-      s.status_label = err.message;
-    }
-    doneCount += 1;
-    els.progressText.textContent = `Đang kiểm tra trạng thái ${doneCount} / ${total}...`;
-    els.progressFill.style.width = `${Math.round((doneCount / total) * 100)}%`;
-    renderSurveys();
-  }
-
-  state.busy = false;
-  const voted = state.surveys.filter((x) => x.status === "voted").length;
-  const pending = state.surveys.filter((x) => isRunnableStatus(x.status)).length;
-  els.progressText.textContent = `Đã kiểm tra xong: ${voted} đã đánh giá, ${pending} chưa đánh giá.`;
-  addLog(`Kiểm tra chi tiết: ${voted}/${total} đã đánh giá, ${pending} chưa đánh giá.`, "ok");
-  renderSurveys();
-}
 
 els.btnCheckStatuses.addEventListener("click", () => {
   checkAllStatusesSequentially();

@@ -4,6 +4,7 @@ import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import Iterator
 from urllib.parse import parse_qs, urlparse
 
 import requests
@@ -72,8 +73,7 @@ class VLUClient:
     def scan_surveys(self, check_status: bool = False) -> dict:
         """
         Scan /Home/Marks -> /Home/ShowMark -> /Home/ShowMarkDetailToType -> /Home/HienFormKhaoSat.
-        By default check_status=False so scanning 40-100+ surveys completes in ~2 seconds without
-        hitting survey.vlu.edu.vn N times upfront; evaluate_survey() checks IsVoted automatically.
+        Skips duplicate HienFormKhaoSat tokens when the first token already returns all class types.
         """
         marks_resp = self.session.get(f"{VLU_BASE}/Home/Marks", timeout=20)
         if "/Login" in marks_resp.url:
@@ -101,7 +101,8 @@ class VLUClient:
 
         surveys = []
         seen_keys = set()
-        token_jobs = []  # (token, prog_name, course_ref)
+        # Groups of tokens per course: list of (tokens_list, expected_types_set, prog_name, course_ref)
+        token_groups: list[tuple[list[str], set[str], str, str]] = []
 
         for prog in programs:
             sm_resp = self.session.get(
@@ -116,8 +117,9 @@ class VLUClient:
             )
             sm_html = sm_resp.text
 
-            for tok in re.findall(r"HienFormKhaoSat\('([^']+)'\)", sm_html):
-                token_jobs.append((tok, prog["name"], ""))
+            direct_tokens = re.findall(r"HienFormKhaoSat\('([^']+)'\)", sm_html)
+            for tok in direct_tokens:
+                token_groups.append(([tok], set(), prog["name"], ""))
 
             detail_calls = re.findall(r"ShowMarkDetailLoai\('([^']+)','([^']*)'\)", sm_html)
             if detail_calls:
@@ -134,24 +136,52 @@ class VLUClient:
                     detail_results = list(pool.map(_fetch_detail, detail_calls))
 
                 for curid, det_html in detail_results:
-                    for tok in re.findall(r"HienFormKhaoSat\('([^']+)'\)", det_html):
-                        token_jobs.append((tok, prog["name"], curid))
+                    toks = re.findall(r"HienFormKhaoSat\('([^']+)'\)", det_html)
+                    if toks:
+                        unescaped_det = html.unescape(det_html).lower()
+                        expected_types = set()
+                        if "lý thuyết" in unescaped_det:
+                            expected_types.add("lý thuyết")
+                        if "thực hành" in unescaped_det:
+                            expected_types.add("thực hành")
+                        token_groups.append((toks, expected_types, prog["name"], curid))
                     self._parse_direct_links(det_html, prog["name"], curid, surveys, seen_keys)
 
             self._parse_direct_links(sm_html, prog["name"], "", surveys, seen_keys)
 
-        if token_jobs:
-            def _fetch_form(job: tuple[str, str, str]) -> tuple[str, str, str]:
-                tok, prog_name, course_ref = job
-                # Concatenate raw token as in online.vlu.edu.vn/Scripts/function.js
-                r = self.session.get(f"{VLU_BASE}/Home/HienFormKhaoSat?ID={tok}", timeout=20)
-                return r.text, prog_name, course_ref
+        if token_groups:
+            def _fetch_course_group(
+                group: tuple[list[str], set[str], str, str]
+            ) -> list[tuple[str, str, str]]:
+                toks, expected_types, prog_name, course_ref = group
+                results = []
+                # Fetch first token; on VLU, token[0] normally returns ALL lecturers (both LT & TH)
+                r0 = self.session.get(f"{VLU_BASE}/Home/HienFormKhaoSat?ID={toks[0]}", timeout=20)
+                first_html = r0.text
+                results.append((first_html, prog_name, course_ref))
+
+                if len(toks) > 1:
+                    unescaped_first = html.unescape(first_html).lower()
+                    found_types = set()
+                    if "lý thuyết" in unescaped_first:
+                        found_types.add("lý thuyết")
+                    if "thực hành" in unescaped_first:
+                        found_types.add("thực hành")
+                    # Only fetch remaining tokens if expected class types weren't already covered
+                    if not expected_types or not expected_types.issubset(found_types):
+                        for extra_tok in toks[1:]:
+                            rx = self.session.get(
+                                f"{VLU_BASE}/Home/HienFormKhaoSat?ID={extra_tok}", timeout=20
+                            )
+                            results.append((rx.text, prog_name, course_ref))
+                return results
 
             with ThreadPoolExecutor(max_workers=6) as pool:
-                form_results = list(pool.map(_fetch_form, token_jobs))
+                grouped_htmls = list(pool.map(_fetch_course_group, token_groups))
 
-            for form_html, prog_name, course_ref in form_results:
-                self._parse_form_html(form_html, prog_name, course_ref, surveys, seen_keys)
+            for group_list in grouped_htmls:
+                for form_html, prog_name, course_ref in group_list:
+                    self._parse_form_html(form_html, prog_name, course_ref, surveys, seen_keys)
 
         if surveys:
             if check_status:
@@ -418,16 +448,22 @@ def _fill_survey_answers(data: dict, mode: str, custom_comment: str) -> int:
     return answered_count
 
 
-def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> dict:
+def evaluate_survey(
+    url: str,
+    mode: str = "max",
+    custom_comment: str = "",
+    sess: requests.Session | None = None,
+) -> dict:
     """
     Fill, submit, and post-verify a VLU survey via VoteIndex.aspx/SendAnswer.
-    Includes up to 3 automatic retries with post-submission IsVoted verification
-    to guard against survey.vlu.edu.vn server-side race conditions.
+    Accepts an optional shared Keep-Alive session (cookies cleared per call) so batch
+    runs reuse a single TLS socket without triggering VLU server race conditions.
     """
-    sess = _build_session()
+    if sess is None:
+        sess = _build_session()
     last_err = "Không xác nhận được trạng thái đã lưu trên VLU."
 
-    for attempt in range(3):
+    for _attempt in range(3):
         sess.cookies.clear()
         _, params, data = _open_survey_and_get_data(url, sess=sess)
         if data.get("_not_in_course"):
@@ -471,7 +507,6 @@ def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> di
             time.sleep(0.3)
             continue
 
-        # Verify VLU actually persisted IsVoted=True for this exact lecturer!
         sess.cookies.clear()
         verify_status = inspect_survey_status(url, sess=sess)
         if verify_status.get("status") == "voted":
@@ -489,3 +524,51 @@ def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> di
         "status": "error",
         "message": last_err,
     }
+
+
+def stream_batch_evaluate(
+    items: list[dict], mode: str = "max", custom_comment: str = ""
+) -> Iterator[str]:
+    """
+    Sequentially evaluate a batch of surveys over ONE shared Keep-Alive TLS session,
+    streaming NDJSON events after each survey completes.
+    """
+    sess = _build_session()
+    for item in items:
+        idx = item.get("idx")
+        url = str(item.get("url", "")).strip()
+        if not url.startswith("https://survey.vlu.edu.vn/"):
+            yield json.dumps(
+                {"event": "result", "idx": idx, "ok": False, "status": "error", "message": "URL không hợp lệ."},
+                ensure_ascii=False,
+            ) + "\n"
+            continue
+
+        yield json.dumps({"event": "start", "idx": idx}, ensure_ascii=False) + "\n"
+        try:
+            res = evaluate_survey(url, mode=mode, custom_comment=custom_comment, sess=sess)
+            yield json.dumps({"event": "result", "idx": idx, **res}, ensure_ascii=False) + "\n"
+        except Exception as exc:
+            yield json.dumps(
+                {"event": "result", "idx": idx, "ok": False, "status": "error", "message": f"Lỗi: {exc}"},
+                ensure_ascii=False,
+            ) + "\n"
+
+
+def stream_batch_status(items: list[dict]) -> Iterator[str]:
+    """Sequentially check status of a batch of surveys over ONE shared Keep-Alive TLS session."""
+    sess = _build_session()
+    for item in items:
+        idx = item.get("idx")
+        url = str(item.get("url", "")).strip()
+        if not url.startswith("https://survey.vlu.edu.vn/"):
+            yield json.dumps(
+                {"event": "result", "idx": idx, "ok": False, "status": "error", "status_label": "URL không hợp lệ"},
+                ensure_ascii=False,
+            ) + "\n"
+            continue
+
+        yield json.dumps({"event": "start", "idx": idx}, ensure_ascii=False) + "\n"
+        sess.cookies.clear()
+        info = inspect_survey_status(url, sess=sess)
+        yield json.dumps({"event": "result", "idx": idx, "ok": True, **info}, ensure_ascii=False) + "\n"

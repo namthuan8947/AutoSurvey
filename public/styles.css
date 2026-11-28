@@ -30,6 +30,7 @@ body {
   background: var(--bg);
   color: var(--text);
   line-height: 1.5;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .container {
@@ -46,7 +47,7 @@ body {
 .topbar {
   background: linear-gradient(135deg, var(--navy) 0%, var(--navy-dark) 100%);
   color: #fff;
-  padding: 18px 0;
+  padding: 16px 0;
   box-shadow: 0 2px 12px rgba(16, 42, 75, 0.2);
 }
 
@@ -54,7 +55,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
@@ -144,7 +145,7 @@ body {
 .student-badge {
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  padding: 8px 14px;
+  padding: 7px 14px;
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
@@ -153,7 +154,7 @@ body {
 /* Main */
 .main-content {
   padding-top: 24px;
-  padding-bottom: 48px;
+  padding-bottom: 56px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -211,7 +212,7 @@ body {
 
 .field input,
 .field select {
-  height: 40px;
+  height: 42px;
   padding: 0 12px;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
@@ -219,6 +220,7 @@ body {
   color: var(--text);
   background: #fff;
   outline: none;
+  width: 100%;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -249,7 +251,7 @@ body {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 6px 8px;
   border-radius: 6px;
 }
 
@@ -259,7 +261,7 @@ body {
 
 /* Buttons */
 .btn {
-  height: 40px;
+  height: 42px;
   padding: 0 18px;
   border-radius: 8px;
   font-size: 14px;
@@ -270,6 +272,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  white-space: nowrap;
   transition: background 0.15s, opacity 0.15s, transform 0.1s;
 }
 
@@ -296,6 +299,15 @@ body {
   background: var(--crimson-hover);
 }
 
+.btn-stop {
+  background: #334155;
+  color: #fff;
+}
+
+.btn-stop:hover:not(:disabled) {
+  background: #1e293b;
+}
+
 .btn-outline {
   background: #fff;
   color: var(--navy);
@@ -307,7 +319,7 @@ body {
 }
 
 .btn-sm {
-  height: 30px;
+  height: 32px;
   padding: 0 12px;
   font-size: 12.5px;
   border-radius: 6px;
@@ -347,7 +359,7 @@ body {
 .stats-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
+  gap: 10px;
   margin-top: 14px;
 }
 
@@ -355,12 +367,12 @@ body {
   background: #f8fafc;
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 14px 10px;
+  padding: 12px 8px;
   text-align: center;
 }
 
 .stat-value {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 800;
   color: var(--navy);
 }
@@ -405,7 +417,7 @@ body {
 .progress-wrap {
   min-width: 240px;
   flex: 1;
-  max-width: 360px;
+  max-width: 380px;
 }
 
 .progress-text {
@@ -452,7 +464,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   transition: background 0.15s;
 }
 
@@ -502,7 +514,7 @@ body {
 .course-header-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-shrink: 0;
   flex-wrap: wrap;
 }
@@ -518,6 +530,7 @@ body {
 
 .table-wrap {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -534,12 +547,13 @@ th {
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--border);
+  white-space: nowrap;
 }
 
 td {
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-bottom: 1px solid #f1f5f9;
   vertical-align: middle;
 }
@@ -617,7 +631,7 @@ tr:hover td {
 /* Empty state */
 .empty-state {
   text-align: center;
-  padding: 40px 20px;
+  padding: 36px 20px;
   margin-bottom: 18px;
 }
 
@@ -670,23 +684,11 @@ tr:hover td {
   color: var(--red);
 }
 
-@media (max-width: 820px) {
-  .login-grid,
-  .grid-2,
-  .config-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .course-header {
-    flex-wrap: wrap;
-  }
-}
-
 /* Corner Version Badge */
 .version-badge {
   position: fixed;
-  right: 14px;
-  bottom: 12px;
+  right: 12px;
+  bottom: 10px;
   z-index: 50;
   padding: 4px 10px;
   border-radius: 999px;
@@ -699,4 +701,73 @@ tr:hover td {
   backdrop-filter: blur(6px);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.15);
   pointer-events: none;
+}
+
+/* Responsive / Mobile / Zalo & Messenger In-App Browser */
+@media (max-width: 820px) {
+  .login-grid,
+  .grid-2,
+  .config-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .course-header {
+    flex-wrap: wrap;
+    padding: 14px 16px;
+  }
+
+  .progress-wrap {
+    max-width: 100%;
+    width: 100%;
+  }
+}
+
+@media (max-width: 580px) {
+  .container {
+    padding: 0 12px;
+  }
+
+  .main-content {
+    padding-top: 14px;
+    gap: 14px;
+  }
+
+  .card {
+    padding: 14px;
+  }
+
+  .brand h1 {
+    font-size: 17px;
+  }
+
+  .brand p {
+    font-size: 12px;
+  }
+
+  /* Prevent iOS / Zalo WebView auto-zoom on input focus */
+  .field input,
+  .field select {
+    font-size: 16px;
+  }
+
+  .field-action .btn,
+  .action-left .btn {
+    width: 100%;
+  }
+
+  .action-left {
+    width: 100%;
+  }
+
+  .course-header-right {
+    width: 100%;
+    justify-content: space-between;
+    padding-left: 36px;
+  }
+
+  td,
+  th {
+    padding: 9px 10px;
+    font-size: 12.5px;
+  }
 }

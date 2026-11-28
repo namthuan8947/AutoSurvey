@@ -3,16 +3,24 @@ import socket
 import time
 from pathlib import Path
 
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 
-from vlu_client import VLUClient, VLUError, evaluate_survey, inspect_survey_status
+from vlu_client import (
+    VLUClient,
+    VLUError,
+    evaluate_survey,
+    inspect_survey_status,
+    stream_batch_evaluate,
+    stream_batch_status,
+)
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
+MAX_BATCH_SIZE = 12
 
 BASE_DIR = Path(__file__).resolve().parent
-STATIC_DIR = BASE_DIR / "static"
+PUBLIC_DIR = BASE_DIR / "public"
 
-app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
+app = Flask(__name__, static_folder=str(PUBLIC_DIR), static_url_path="")
 
 
 @app.after_request
@@ -24,12 +32,14 @@ def add_security_and_cache_headers(resp: Response) -> Response:
         resp.headers["Cache-Control"] = "no-store"
     elif request.path in ("/", "/index.html"):
         resp.headers["Cache-Control"] = "no-cache"
+    elif "v" in request.args:
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     return resp
 
 
 @app.get("/")
 def index():
-    return send_from_directory(STATIC_DIR, "index.html")
+    return send_from_directory(PUBLIC_DIR, "index.html")
 
 
 @app.get("/api/health")
@@ -83,12 +93,20 @@ def api_status():
     body = request.get_json(silent=True) or {}
     url = str(body.get("url", "")).strip()
     if not url.startswith("https://survey.vlu.edu.vn/"):
-        return (
-            jsonify({"ok": False, "error": "URL khảo sát không hợp lệ."}),
-            400,
-        )
+        return jsonify({"ok": False, "error": "URL khảo sát không hợp lệ."}), 400
     info = inspect_survey_status(url)
     return jsonify({"ok": True, **info})
+
+
+@app.post("/api/status-batch")
+def api_status_batch():
+    body = request.get_json(silent=True) or {}
+    items = (body.get("items") or [])[:MAX_BATCH_SIZE]
+    return Response(
+        stream_with_context(stream_batch_status(items)),
+        mimetype="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/evaluate")
@@ -109,6 +127,19 @@ def api_evaluate():
         return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception as exc:
         return jsonify({"ok": False, "error": f"Lỗi đánh giá: {exc}"}), 500
+
+
+@app.post("/api/evaluate-batch")
+def api_evaluate_batch():
+    body = request.get_json(silent=True) or {}
+    items = (body.get("items") or [])[:MAX_BATCH_SIZE]
+    mode = str(body.get("mode", "max")).strip()
+    custom_comment = str(body.get("custom_comment", ""))
+    return Response(
+        stream_with_context(stream_batch_evaluate(items, mode=mode, custom_comment=custom_comment)),
+        mimetype="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no"},
+    )
 
 
 if __name__ == "__main__":
