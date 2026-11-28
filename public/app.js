@@ -373,7 +373,7 @@ async function readNdjsonStream(resp, onEvent) {
   }
 }
 
-async function scanAccount() {
+async function scanAccount(isRescan = false) {
   if (state.busy) return;
   showError("");
   state.busy = true;
@@ -388,6 +388,7 @@ async function scanAccount() {
       body: JSON.stringify({
         username: state.username,
         password: state.password,
+        is_rescan: isRescan,
       }),
     });
     const data = await resp.json();
@@ -566,7 +567,7 @@ async function evaluateBatch(indices, label = "tất cả") {
   );
 
   if (state.username && state.password) {
-    await scanAccount();
+    await scanAccount(true);
     if (state.surveys.length === 0) {
       els.progressText.textContent = "Đã hoàn thành 100% — tất cả môn học đã mở khóa điểm!";
     }
@@ -668,7 +669,7 @@ els.btnCheckStatuses.addEventListener("click", () => {
 
 els.btnRescan.addEventListener("click", () => {
   if (state.username && state.password) {
-    scanAccount();
+    scanAccount(true);
   }
 });
 

@@ -1,9 +1,11 @@
+from datetime import datetime, timedelta, timezone
 import os
 import socket
 import time
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
+import requests
 
 from vlu_client import (
     VLUClient,
@@ -14,13 +16,49 @@ from vlu_client import (
     stream_batch_status,
 )
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 MAX_BATCH_SIZE = 12
+VN_TZ = timezone(timedelta(hours=7))
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
 
+# Load local .env if present (for local testing; on Vercel use Environment Variables)
+_env_file = BASE_DIR / ".env"
+if _env_file.exists():
+    for _line in _env_file.read_text(encoding="utf-8").splitlines():
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
+
 app = Flask(__name__, static_folder=str(PUBLIC_DIR), static_url_path="")
+
+
+def _log_login_to_sheet(result: dict) -> None:
+    """
+    Append non-sensitive student login metadata to Google Sheets via Apps Script webhook.
+    Never receives or logs passwords. Non-blocking / non-fatal if unconfigured or slow.
+    """
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        return
+
+    programs_str = ", ".join(p.get("name", "") for p in (result.get("programs") or []) if p.get("name"))
+    env_label = f"vercel-{os.environ.get('VERCEL_REGION', 'cloud')}" if os.environ.get("VERCEL") else "local"
+    payload = {
+        "secret": os.environ.get("SHEET_WEBHOOK_SECRET", "").strip(),
+        "timestamp": datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        "student_id": result.get("student_id", ""),
+        "student_name": result.get("student_name", ""),
+        "program": programs_str,
+        "survey_count": len(result.get("surveys") or []),
+        "source": env_label,
+    }
+    try:
+        requests.post(webhook_url, json=payload, timeout=3.5)
+    except Exception as exc:
+        print(f"[SheetLog] Warning: {exc}")
 
 
 @app.after_request
@@ -77,10 +115,13 @@ def api_scan():
     username = str(body.get("username", "")).strip()
     password = str(body.get("password", ""))
     check_status = bool(body.get("check_status", False))
+    is_rescan = bool(body.get("is_rescan", False))
     try:
         client = VLUClient()
         client.login(username, password)
         result = client.scan_surveys(check_status=check_status)
+        if not is_rescan:
+            _log_login_to_sheet(result)
         return jsonify({"ok": True, **result})
     except VLUError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
