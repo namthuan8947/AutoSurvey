@@ -5,7 +5,7 @@ Web app hỗ trợ sinh viên Trường Đại học Văn Lang (`online.vlu.edu.
 ## Deploy lên Vercel
 
 1. Import repo này trên [Vercel](https://vercel.com/new) với **Application Preset: Python** (tự nhận `app.py` + `requirements.txt`).
-2. Bấm **Deploy**.
+2. Bấm **Deploy**. Mỗi khi có commit mới trên nhánh `main` của GitHub, Vercel sẽ tự động build & cập nhật bản mới.
 
 ## Chạy local
 

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
 import urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -22,11 +23,19 @@ class VLUError(Exception):
     pass
 
 
+def _build_session() -> requests.Session:
+    sess = requests.Session()
+    sess.verify = False
+    sess.headers.update({"User-Agent": USER_AGENT})
+    adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+    sess.mount("https://", adapter)
+    sess.mount("http://", adapter)
+    return sess
+
+
 class VLUClient:
     def __init__(self) -> None:
-        self.session = requests.Session()
-        self.session.verify = False
-        self.session.headers.update({"User-Agent": USER_AGENT})
+        self.session = _build_session()
         self.student_id = ""
         self.student_name = ""
 
@@ -65,13 +74,11 @@ class VLUClient:
         if "/Login" in marks_resp.url:
             raise VLUError("Phiên đăng nhập đã hết hạn.")
 
-        # Extract student name if not yet found
         if self.student_name == self.student_id:
             name_match = re.search(rf"{re.escape(self.student_id)}\s*\|\s*([^<]+)", marks_resp.text)
             if name_match:
                 self.student_name = html.unescape(name_match.group(1)).strip()
 
-        # Extract study programs from #ddlStudyProgram
         prog_select = re.search(
             r'<select[^>]*id="ddlStudyProgram"[^>]*>(.*?)</select>',
             marks_resp.text,
@@ -79,7 +86,9 @@ class VLUClient:
         )
         programs = []
         if prog_select:
-            for m in re.finditer(r'<option[^>]*value="([^"]+)"[^>]*>(.*?)</option>', prog_select.group(1), re.S | re.I):
+            for m in re.finditer(
+                r'<option[^>]*value="([^"]+)"[^>]*>(.*?)</option>', prog_select.group(1), re.S | re.I
+            ):
                 programs.append({
                     "id": html.unescape(m.group(1)).strip(),
                     "name": html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip(),
@@ -87,6 +96,7 @@ class VLUClient:
 
         surveys = []
         seen_keys = set()
+        token_jobs = []  # (token, prog_name, course_ref)
 
         for prog in programs:
             sm_resp = self.session.get(
@@ -101,34 +111,45 @@ class VLUClient:
             )
             sm_html = sm_resp.text
 
-            # 1) Direct HienFormKhaoSat tokens inside ShowMark
-            direct_tokens = re.findall(r"HienFormKhaoSat\('([^']+)'\)", sm_html)
-            for tok in direct_tokens:
-                self._collect_from_form_token(tok, prog["name"], "", surveys, seen_keys)
+            for tok in re.findall(r"HienFormKhaoSat\('([^']+)'\)", sm_html):
+                token_jobs.append((tok, prog["name"], ""))
 
-            # 2) Nested ShowMarkDetailLoai(curid, stid) calls inside ShowMark
             detail_calls = re.findall(r"ShowMarkDetailLoai\('([^']+)','([^']*)'\)", sm_html)
-            for curid, stid in detail_calls:
-                stid = stid or self.student_id
-                det_resp = self.session.get(
-                    f"{VLU_BASE}/Home/ShowMarkDetailToType/{curid}",
-                    params={"StudentID": stid},
-                    timeout=20,
-                )
-                det_html = det_resp.text
-                tokens = re.findall(r"HienFormKhaoSat\('([^']+)'\)", det_html)
-                for tok in tokens:
-                    self._collect_from_form_token(tok, prog["name"], curid, surveys, seen_keys)
+            if detail_calls:
+                def _fetch_detail(call_args: tuple[str, str]) -> tuple[str, str]:
+                    curid, stid = call_args
+                    r = self.session.get(
+                        f"{VLU_BASE}/Home/ShowMarkDetailToType/{curid}",
+                        params={"StudentID": stid or self.student_id},
+                        timeout=20,
+                    )
+                    return curid, r.text
 
-                # Also catch any direct survey.vlu.edu.vn links in detail popup
-                self._collect_direct_links(det_html, prog["name"], curid, surveys, seen_keys)
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    detail_results = list(pool.map(_fetch_detail, detail_calls))
 
-            # 3) Direct survey.vlu.edu.vn links in ShowMark itself
-            self._collect_direct_links(sm_html, prog["name"], "", surveys, seen_keys)
+                for curid, det_html in detail_results:
+                    for tok in re.findall(r"HienFormKhaoSat\('([^']+)'\)", det_html):
+                        token_jobs.append((tok, prog["name"], curid))
+                    self._parse_direct_links(det_html, prog["name"], curid, surveys, seen_keys)
 
-        # Check live voted/expired status on survey.vlu.edu.vn in parallel
-        if surveys:
+            self._parse_direct_links(sm_html, prog["name"], "", surveys, seen_keys)
+
+        if token_jobs:
+            def _fetch_form(job: tuple[str, str, str]) -> tuple[str, str, str]:
+                tok, prog_name, course_ref = job
+                # Concatenate raw token as in online.vlu.edu.vn/Scripts/function.js
+                r = self.session.get(f"{VLU_BASE}/Home/HienFormKhaoSat?ID={tok}", timeout=20)
+                return r.text, prog_name, course_ref
+
             with ThreadPoolExecutor(max_workers=6) as pool:
+                form_results = list(pool.map(_fetch_form, token_jobs))
+
+            for form_html, prog_name, course_ref in form_results:
+                self._parse_form_html(form_html, prog_name, course_ref, surveys, seen_keys)
+
+        if surveys:
+            with ThreadPoolExecutor(max_workers=10) as pool:
                 statuses = list(pool.map(lambda s: inspect_survey_status(s["url"]), surveys))
             for item, status_info in zip(surveys, statuses):
                 item.update(status_info)
@@ -140,13 +161,9 @@ class VLUClient:
             "surveys": surveys,
         }
 
-    def _collect_from_form_token(
-        self, token: str, program_name: str, course_ref: str, surveys: list, seen_keys: set
+    def _parse_form_html(
+        self, form_html: str, program_name: str, course_ref: str, surveys: list, seen_keys: set
     ) -> None:
-        # Must concatenate raw token as in online.vlu.edu.vn/Scripts/function.js
-        resp = self.session.get(f"{VLU_BASE}/Home/HienFormKhaoSat?ID={token}", timeout=20)
-        form_html = resp.text
-
         title_match = re.search(r"<h4[^>]*>(.*?)</h4>", form_html, re.S | re.I)
         course_title = (
             html.unescape(re.sub(r"<[^>]+>", "", title_match.group(1))).strip()
@@ -198,7 +215,7 @@ class VLUClient:
                 "url": url,
             })
 
-    def _collect_direct_links(
+    def _parse_direct_links(
         self, page_html: str, program_name: str, course_ref: str, surveys: list, seen_keys: set
     ) -> None:
         for m in re.finditer(r'href="(https?://survey\.vlu\.edu\.vn/[^"]+)"', page_html, re.I):
@@ -237,16 +254,12 @@ def parse_survey_url(url: str) -> dict:
 
 def _open_survey_and_get_data(url: str) -> tuple[requests.Session, dict, dict]:
     params = parse_survey_url(url)
-    sess = requests.Session()
-    sess.verify = False
-    sess.headers.update({"User-Agent": USER_AGENT})
+    sess = _build_session()
 
-    # Step 1: GET VoteIndex.aspx to authenticate & establish ASP.NET_SessionId
     r_get = sess.get(url, timeout=20)
     if r_get.status_code != 200:
         raise VLUError(f"Không thể mở trang khảo sát (HTTP {r_get.status_code}).")
 
-    # Step 2: POST VoteIndex.aspx/GetData
     base_aspx = url.split("?")[0]
     payload = {
         "curClassId": params.get("classId", "1"),
@@ -300,12 +313,6 @@ def inspect_survey_status(url: str) -> dict:
 
 
 def _pick_rating_answer(answers: list, mode: str) -> dict:
-    """
-    Choose a rating answer based on mode:
-    - 'max' (default, matches DanhGia extension): last option (5 - Hoàn toàn đồng ý / Hoàn toàn hài lòng)
-    - 'high': second-to-last option (4 - Đồng ý / Hài lòng)
-    - 'random_4_5': randomly pick between 4 and 5
-    """
     if not answers:
         return {}
     if mode == "high" and len(answers) >= 2:
@@ -316,10 +323,7 @@ def _pick_rating_answer(answers: list, mode: str) -> dict:
 
 
 def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> dict:
-    """
-    Automatically fill and submit a VLU survey via VoteIndex.aspx/SendAnswer,
-    mirroring C:\\MyProgram\\Extensions\\DanhGia\\content.js.
-    """
+    """Automatically fill and submit a VLU survey via VoteIndex.aspx/SendAnswer."""
     sess, params, data = _open_survey_and_get_data(url)
     if data.get("_not_in_course"):
         return {"ok": False, "status": "not_in_course", "message": "Không có đợt đánh giá."}
@@ -348,7 +352,6 @@ def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> di
                     continue
 
                 if q_type == 1 and answers:
-                    # Match DanhGia extension: prefer "Không ý kiến" / "Không có ý kiến góp ý"
                     no_opinion = None
                     comment_opt = None
                     for a in answers:
@@ -374,11 +377,14 @@ def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> di
                         answered_count += 1
 
                 elif q_type == 2 and answers:
-                    # Checkbox: pick "Không ý kiến" if present, else last
                     picked = next(
                         (
-                            a for a in answers
-                            if ("Không ý kiến" in str(a.get("Name") or "") or "Không có ý kiến góp ý" in str(a.get("Name") or ""))
+                            a
+                            for a in answers
+                            if (
+                                "Không ý kiến" in str(a.get("Name") or "")
+                                or "Không có ý kiến góp ý" in str(a.get("Name") or "")
+                            )
                             and "Nếu SV không điền nội dung" not in str(a.get("Name") or "")
                         ),
                         answers[-1],

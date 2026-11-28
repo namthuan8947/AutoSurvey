@@ -398,14 +398,11 @@ body {
 .course-header {
   width: 100%;
   background: #fff;
-  border: none;
-  padding: 16px 20px;
+  padding: 14px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  cursor: pointer;
-  text-align: left;
   transition: background 0.15s;
 }
 
@@ -413,11 +410,18 @@ body {
   background: #f8fafc;
 }
 
-.course-header-left {
+.course-toggle-btn {
+  background: none;
+  border: none;
+  padding: 0;
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex: 1;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
 }
 
 .chevron {
@@ -622,4 +626,27 @@ tr:hover td {
   .config-grid {
     grid-template-columns: 1fr;
   }
+
+  .course-header {
+    flex-wrap: wrap;
+  }
+}
+
+/* Corner Version Badge */
+.version-badge {
+  position: fixed;
+  right: 14px;
+  bottom: 12px;
+  z-index: 50;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.15);
+  pointer-events: none;
 }

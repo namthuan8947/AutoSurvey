@@ -1,14 +1,29 @@
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 from vlu_client import VLUClient, VLUError, evaluate_survey
+
+APP_VERSION = "1.2.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
 app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
+
+
+@app.after_request
+def add_security_and_cache_headers(resp: Response) -> Response:
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    # Prevent leaking app URL in Referer header when opening external VLU links
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    if request.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    elif request.path in ("/", "/index.html"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.get("/")
@@ -18,7 +33,17 @@ def index():
 
 @app.get("/api/health")
 def health():
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "version": APP_VERSION})
+
+
+@app.get("/api/version")
+def api_version():
+    commit_sha = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7]
+    return jsonify({
+        "ok": True,
+        "version": APP_VERSION,
+        "commit": commit_sha,
+    })
 
 
 @app.post("/api/scan")
@@ -59,5 +84,5 @@ def api_evaluate():
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5050"))
-    print(f"VLU Auto Survey đang chạy tại: http://127.0.0.1:{port}")
+    print(f"VLU Auto Survey v{APP_VERSION} đang chạy tại: http://127.0.0.1:{port}")
     app.run(host="127.0.0.1", port=port, threaded=True)

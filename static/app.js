@@ -1,3 +1,5 @@
+const EVAL_CONCURRENCY = 3;
+
 const state = {
   username: "",
   password: "",
@@ -32,7 +34,24 @@ const els = {
   logCard: document.getElementById("logCard"),
   logList: document.getElementById("logList"),
   btnClearLog: document.getElementById("btnClearLog"),
+  appVersion: document.getElementById("appVersion"),
 };
+
+async function loadAppVersion() {
+  try {
+    const resp = await fetch("/api/version", { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.version) {
+      els.appVersion.textContent = data.commit
+        ? `v${data.version} · ${data.commit}`
+        : `v${data.version}`;
+    }
+  } catch (_) {
+    // Keep fallback version badge text
+  }
+}
+loadAppVersion();
 
 els.togglePwd.addEventListener("click", () => {
   const isPwd = els.password.type === "password";
@@ -72,6 +91,10 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function isRunnableStatus(status) {
+  return status === "pending" || status === "error";
+}
+
 function statusBadgeHtml(survey) {
   const map = {
     pending: ["badge-pending", survey.status_label || "Chưa đánh giá"],
@@ -79,7 +102,7 @@ function statusBadgeHtml(survey) {
     voted: ["badge-voted", survey.status_label || "Đã đánh giá"],
     expired: ["badge-expired", survey.status_label || "Hết hạn"],
     not_in_course: ["badge-error", survey.status_label || "Không có đợt"],
-    error: ["badge-error", survey.status_label || "Lỗi"],
+    error: ["badge-error", survey.status_label || "Lỗi (bấm thử lại)"],
   };
   const [cls, label] = map[survey.status] || ["badge-pending", survey.status_label || survey.status];
   return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
@@ -108,14 +131,14 @@ function groupSurveysByCourse(surveys) {
 
 function renderSurveys() {
   const total = state.surveys.length;
-  const pending = state.surveys.filter((s) => s.status === "pending").length;
+  const runnable = state.surveys.filter((s) => isRunnableStatus(s.status)).length;
   const done = state.surveys.filter((s) => s.status === "voted").length;
 
   els.statTotal.textContent = total;
-  els.statPending.textContent = pending;
+  els.statPending.textContent = runnable;
   els.statDone.textContent = done;
-  els.pendingBtnCount.textContent = pending;
-  els.btnAutoAll.disabled = state.busy || pending === 0;
+  els.pendingBtnCount.textContent = runnable;
+  els.btnAutoAll.disabled = state.busy || runnable === 0;
   els.btnRescan.disabled = state.busy;
 
   if (total === 0) {
@@ -132,16 +155,27 @@ function renderSurveys() {
   els.tableCard.innerHTML = groups
     .map((group) => {
       const isOpen = state.expandedCourses.has(group.key);
-      const groupPending = group.items.filter((x) => x.survey.status === "pending").length;
+      const groupRunnable = group.items.filter((x) => isRunnableStatus(x.survey.status)).length;
       const groupDone = group.items.filter((x) => x.survey.status === "voted").length;
       const summaryBadge =
-        groupPending > 0
-          ? `<span class="badge badge-pending">${groupPending} / ${group.items.length} chưa đánh giá</span>`
+        groupRunnable > 0
+          ? `<span class="badge badge-pending">${groupRunnable} / ${group.items.length} chưa đánh giá</span>`
           : `<span class="badge badge-voted">Đã hoàn thành (${groupDone}/${group.items.length})</span>`;
+
+      const groupEvalBtn =
+        groupRunnable > 0
+          ? `<button
+              type="button"
+              class="btn btn-danger btn-sm"
+              data-eval-course="${escapeHtml(group.key)}"
+              ${state.busy ? "disabled" : ""}
+            >Đánh giá môn này (${groupRunnable})</button>`
+          : "";
 
       const rowsHtml = group.items
         .map(({ survey: s, idx }, rowNum) => {
-          const canRun = s.status === "pending" && !state.busy;
+          const canRun = isRunnableStatus(s.status) && !state.busy;
+          const btnText = s.status === "error" ? "Thử lại" : "Đánh giá";
           return `
             <tr>
               <td>${rowNum + 1}</td>
@@ -156,13 +190,13 @@ function renderSurveys() {
               <td>${statusBadgeHtml(s)}</td>
               <td class="col-actions">
                 <div class="row-actions">
-                  <a class="link-ext" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">Mở phiếu</a>
+                  <a class="link-ext" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">Mở phiếu</a>
                   <button
                     type="button"
                     class="btn btn-primary btn-sm"
                     data-eval-idx="${idx}"
                     ${canRun ? "" : "disabled"}
-                  >Đánh giá</button>
+                  >${btnText}</button>
                 </div>
               </td>
             </tr>
@@ -172,18 +206,19 @@ function renderSurveys() {
 
       return `
         <div class="course-group ${isOpen ? "open" : ""}" data-course-key="${escapeHtml(group.key)}">
-          <button type="button" class="course-header" data-toggle-course="${escapeHtml(group.key)}">
-            <div class="course-header-left">
+          <div class="course-header">
+            <button type="button" class="course-toggle-btn" data-toggle-course="${escapeHtml(group.key)}">
               <span class="chevron">▶</span>
               <div>
                 <div class="course-title">${escapeHtml(group.title)}</div>
                 <div class="sub-meta">${escapeHtml(group.year_study || "")}${group.term_id ? " · " + escapeHtml(group.term_id) : ""} · ${group.items.length} giảng viên</div>
               </div>
-            </div>
+            </button>
             <div class="course-header-right">
               ${summaryBadge}
+              ${groupEvalBtn}
             </div>
-          </button>
+          </div>
           <div class="course-body">
             <div class="table-wrap">
               <table>
@@ -214,6 +249,18 @@ function renderSurveys() {
         state.expandedCourses.add(key);
       }
       renderSurveys();
+    });
+  });
+
+  els.tableCard.querySelectorAll("[data-eval-course]").forEach((courseBtn) => {
+    courseBtn.addEventListener("click", async () => {
+      const key = courseBtn.getAttribute("data-eval-course");
+      const group = groupSurveysByCourse(state.surveys).find((g) => g.key === key);
+      if (!group) return;
+      const indices = group.items
+        .filter((x) => isRunnableStatus(x.survey.status))
+        .map((x) => x.idx);
+      await evaluateBatch(indices, group.title);
     });
   });
 
@@ -250,11 +297,17 @@ async function scanAccount() {
     state.studentName = data.student_name;
     state.surveys = data.surveys || [];
 
+    // Auto-expand if there is only 1 course
+    const groups = groupSurveysByCourse(state.surveys);
+    if (groups.length === 1) {
+      state.expandedCourses.add(groups[0].key);
+    }
+
     els.studentBadge.textContent = `${data.student_id} | ${data.student_name}`;
     els.studentBadge.classList.remove("hidden");
     els.resultsSection.classList.remove("hidden");
 
-    const pending = state.surveys.filter((s) => s.status === "pending").length;
+    const pending = state.surveys.filter((s) => isRunnableStatus(s.status)).length;
     addLog(
       `Đăng nhập thành công (${data.student_name}). Tìm thấy ${state.surveys.length} phiếu khảo sát (${pending} chưa đánh giá).`,
       "ok"
@@ -272,7 +325,7 @@ async function scanAccount() {
 
 async function evaluateOne(idx, skipBusyToggle = false) {
   const s = state.surveys[idx];
-  if (!s || s.status !== "pending") return false;
+  if (!s || !isRunnableStatus(s.status)) return false;
 
   if (!skipBusyToggle) state.busy = true;
   s.status = "running";
@@ -311,35 +364,46 @@ async function evaluateOne(idx, skipBusyToggle = false) {
   }
 }
 
-async function evaluateAllPending() {
-  if (state.busy) return;
-  const indices = state.surveys
-    .map((s, idx) => (s.status === "pending" ? idx : -1))
-    .filter((idx) => idx >= 0);
-
-  if (indices.length === 0) return;
+async function evaluateBatch(indices, label = "tất cả") {
+  if (state.busy || indices.length === 0) return;
 
   state.busy = true;
   els.progressWrap.classList.remove("hidden");
   let completed = 0;
   let success = 0;
+  let cursor = 0;
 
-  els.progressText.textContent = `Đang đánh giá 0 / ${indices.length}...`;
-  els.progressFill.style.width = "0%";
-  renderSurveys();
-
-  for (const idx of indices) {
-    const ok = await evaluateOne(idx, true);
-    completed += 1;
-    if (ok) success += 1;
+  const updateProgress = () => {
     const pct = Math.round((completed / indices.length) * 100);
     els.progressText.textContent = `Đang đánh giá ${completed} / ${indices.length} (Thành công: ${success})...`;
     els.progressFill.style.width = `${pct}%`;
+  };
+
+  updateProgress();
+  renderSurveys();
+
+  async function worker() {
+    while (cursor < indices.length) {
+      const idx = indices[cursor++];
+      const ok = await evaluateOne(idx, true);
+      completed += 1;
+      if (ok) success += 1;
+      updateProgress();
+    }
   }
 
+  const workers = Array.from(
+    { length: Math.min(EVAL_CONCURRENCY, indices.length) },
+    () => worker()
+  );
+  await Promise.all(workers);
+
   state.busy = false;
-  els.progressText.textContent = `Hoàn tất: ${success} / ${indices.length} phiếu thành công!`;
-  addLog(`Hoàn tất tự động đánh giá: ${success}/${indices.length} phiếu thành công.`, success === indices.length ? "ok" : "err");
+  els.progressText.textContent = `Hoàn tất (${label}): ${success} / ${indices.length} phiếu thành công!`;
+  addLog(
+    `Hoàn tất đánh giá (${label}): ${success}/${indices.length} phiếu thành công.`,
+    success === indices.length ? "ok" : "err"
+  );
   renderSurveys();
 }
 
@@ -357,5 +421,8 @@ els.btnRescan.addEventListener("click", () => {
 });
 
 els.btnAutoAll.addEventListener("click", () => {
-  evaluateAllPending();
+  const indices = state.surveys
+    .map((s, idx) => (isRunnableStatus(s.status) ? idx : -1))
+    .filter((idx) => idx >= 0);
+  evaluateBatch(indices, "tất cả");
 });

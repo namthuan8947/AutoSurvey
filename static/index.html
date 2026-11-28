@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VLU Auto Survey — Kiểm tra & Tự động Khảo sát</title>
+  <meta name="referrer" content="no-referrer" />
+  <title>VLU Auto Survey — Kiểm tra &amp; Tự động Khảo sát</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles.css?v=1.2.0" />
 </head>
 <body>
   <header class="topbar">
@@ -26,7 +27,7 @@
     <section class="card login-card">
       <div class="card-header">
         <h2>Đăng nhập Cổng thông tin Đào tạo VLU</h2>
-        <span class="hint">Tài khoản chỉ dùng trực tiếp trong phiên hiện tại, không lưu lên đĩa.</span>
+        <span class="hint">Tài khoản chỉ dùng trực tiếp trong phiên hiện tại, không lưu trữ.</span>
       </div>
       <form id="loginForm" class="login-grid">
         <div class="field">
@@ -72,7 +73,7 @@
         </div>
 
         <div class="card config-card">
-          <h3>Cấu hình đánh giá (giống tool DanhGia)</h3>
+          <h3>Cấu hình đánh giá</h3>
           <div class="config-grid">
             <div class="field">
               <label for="ratingMode">Mức đánh giá mặc định</label>
@@ -127,6 +128,8 @@
     </section>
   </main>
 
-  <script src="/app.js"></script>
+  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.2.0</div>
+
+  <script src="/app.js?v=1.2.0"></script>
 </body>
 </html>
