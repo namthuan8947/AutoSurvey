@@ -1,11 +1,13 @@
 import os
+import socket
+import time
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
 from vlu_client import VLUClient, VLUError, evaluate_survey, inspect_survey_status
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -33,6 +35,18 @@ def index():
 @app.get("/api/health")
 def health():
     return jsonify({"ok": True, "version": APP_VERSION})
+
+
+@app.get("/api/ping")
+def api_ping():
+    vlu_ms = None
+    try:
+        t0 = time.perf_counter()
+        with socket.create_connection(("online.vlu.edu.vn", 443), timeout=4):
+            vlu_ms = round((time.perf_counter() - t0) * 1000)
+    except OSError:
+        vlu_ms = None
+    return jsonify({"ok": True, "vlu_ms": vlu_ms})
 
 
 @app.get("/api/version")

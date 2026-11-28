@@ -38,7 +38,43 @@ const els = {
   logList: document.getElementById("logList"),
   btnClearLog: document.getElementById("btnClearLog"),
   appVersion: document.getElementById("appVersion"),
+  pingBadge: document.getElementById("pingBadge"),
+  pingDot: document.getElementById("pingDot"),
+  pingText: document.getElementById("pingText"),
 };
+
+async function measurePing() {
+  lastPingAt = Date.now();
+  els.pingText.textContent = "Ping: đang đo...";
+  els.pingDot.className = "ping-dot";
+  try {
+    // 1) Measure Browser <-> Web Server RTT via lightweight /api/health
+    const t0 = performance.now();
+    const rHealth = await fetch("/api/health", { cache: "no-store" });
+    const webMs = Math.round(performance.now() - t0);
+    if (!rHealth.ok) throw new Error("health failed");
+
+    // 2) Measure Web Server <-> online.vlu.edu.vn TCP RTT via /api/ping
+    const rPing = await fetch("/api/ping", { cache: "no-store" });
+    const dPing = await rPing.json();
+    const vluMs = dPing.vlu_ms;
+
+    if (vluMs == null) {
+      els.pingText.textContent = `Web ${webMs}ms · VLU lỗi`;
+      els.pingDot.className = "ping-dot bad";
+      return;
+    }
+
+    els.pingText.textContent = `Web ${webMs}ms · VLU ${vluMs}ms`;
+    const worst = Math.max(webMs, vluMs);
+    els.pingDot.className = `ping-dot ${worst < 150 ? "good" : worst < 350 ? "warn" : "bad"}`;
+  } catch (_) {
+    els.pingText.textContent = "Ping: mất kết nối";
+    els.pingDot.className = "ping-dot bad";
+  }
+}
+
+els.pingBadge.addEventListener("click", measurePing);
 
 async function loadAppVersion() {
   try {
@@ -55,7 +91,14 @@ async function loadAppVersion() {
     // Keep fallback version badge text
   }
 }
+let lastPingAt = 0;
 loadAppVersion();
+measurePing();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && Date.now() - lastPingAt > 60000) {
+    measurePing();
+  }
+});
 
 els.togglePwd.addEventListener("click", () => {
   const isPwd = els.password.type === "password";

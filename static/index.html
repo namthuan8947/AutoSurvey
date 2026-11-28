@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>VLU Auto Survey — Kiểm tra &amp; Tự động Khảo sát</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=1.4.0" />
+  <link rel="stylesheet" href="/styles.css?v=1.5.0" />
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +18,13 @@
           <p>Kiểm tra &amp; tự động hoàn thành khảo sát học phần (online.vlu.edu.vn)</p>
         </div>
       </div>
-      <div id="studentBadge" class="student-badge hidden"></div>
+      <div class="topbar-right">
+        <button type="button" id="pingBadge" class="ping-badge" title="Độ trễ mạng (Web: trình duyệt ↔ server | VLU: server ↔ online.vlu.edu.vn). Bấm để đo lại.">
+          <span id="pingDot" class="ping-dot"></span>
+          <span id="pingText">Ping: đang đo...</span>
+        </button>
+        <div id="studentBadge" class="student-badge hidden"></div>
+      </div>
     </div>
   </header>
 
@@ -131,8 +137,8 @@
     </section>
   </main>
 
-  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.4.0</div>
+  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.5.0</div>
 
-  <script src="/app.js?v=1.4.0"></script>
+  <script src="/app.js?v=1.5.0"></script>
 </body>
 </html>
