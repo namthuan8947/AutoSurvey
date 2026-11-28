@@ -27,6 +27,7 @@ const els = {
   customComment: document.getElementById("customComment"),
   btnAutoAll: document.getElementById("btnAutoAll"),
   pendingBtnCount: document.getElementById("pendingBtnCount"),
+  btnCheckStatuses: document.getElementById("btnCheckStatuses"),
   btnRescan: document.getElementById("btnRescan"),
   progressWrap: document.getElementById("progressWrap"),
   progressText: document.getElementById("progressText"),
@@ -45,9 +46,10 @@ async function loadAppVersion() {
     if (!resp.ok) return;
     const data = await resp.json();
     if (data.version) {
-      els.appVersion.textContent = data.commit
-        ? `v${data.version} · ${data.commit}`
-        : `v${data.version}`;
+      const parts = [`v${data.version}`];
+      if (data.commit) parts.push(data.commit);
+      if (data.region) parts.push(data.region);
+      els.appVersion.textContent = parts.join(" · ");
     }
   } catch (_) {
     // Keep fallback version badge text
@@ -141,6 +143,7 @@ function renderSurveys() {
   els.statDone.textContent = done;
   els.pendingBtnCount.textContent = runnable;
   els.btnAutoAll.disabled = state.busy || runnable === 0;
+  els.btnCheckStatuses.disabled = state.busy || total === 0;
   els.btnRescan.disabled = state.busy;
 
   if (total === 0) {
@@ -422,6 +425,57 @@ els.loginForm.addEventListener("submit", (e) => {
   state.username = els.username.value.trim();
   state.password = els.password.value;
   scanAccount();
+});
+
+async function checkAllStatusesSequentially() {
+  if (state.busy || state.surveys.length === 0) return;
+  state.busy = true;
+  els.progressWrap.classList.remove("hidden");
+  const total = state.surveys.length;
+  let doneCount = 0;
+
+  els.progressText.textContent = `Đang kiểm tra trạng thái 0 / ${total}...`;
+  els.progressFill.style.width = "0%";
+  renderSurveys();
+
+  for (let i = 0; i < total; i++) {
+    const s = state.surveys[i];
+    s.status = "running";
+    renderSurveys();
+    try {
+      const resp = await fetch("/api/status", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: s.url }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.ok) {
+        s.status = data.status;
+        s.status_label = data.status_label;
+      } else {
+        s.status = "error";
+        s.status_label = data.error || "Lỗi kiểm tra";
+      }
+    } catch (err) {
+      s.status = "error";
+      s.status_label = err.message;
+    }
+    doneCount += 1;
+    els.progressText.textContent = `Đang kiểm tra trạng thái ${doneCount} / ${total}...`;
+    els.progressFill.style.width = `${Math.round((doneCount / total) * 100)}%`;
+    renderSurveys();
+  }
+
+  state.busy = false;
+  const voted = state.surveys.filter((x) => x.status === "voted").length;
+  const pending = state.surveys.filter((x) => isRunnableStatus(x.status)).length;
+  els.progressText.textContent = `Đã kiểm tra xong: ${voted} đã đánh giá, ${pending} chưa đánh giá.`;
+  addLog(`Kiểm tra chi tiết: ${voted}/${total} đã đánh giá, ${pending} chưa đánh giá.`, "ok");
+  renderSurveys();
+}
+
+els.btnCheckStatuses.addEventListener("click", () => {
+  checkAllStatusesSequentially();
 });
 
 els.btnRescan.addEventListener("click", () => {

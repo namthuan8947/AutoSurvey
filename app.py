@@ -3,9 +3,9 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from vlu_client import VLUClient, VLUError, evaluate_survey
+from vlu_client import VLUClient, VLUError, evaluate_survey, inspect_survey_status
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -17,7 +17,6 @@ app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
 def add_security_and_cache_headers(resp: Response) -> Response:
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
-    # Prevent leaking app URL in Referer header when opening external VLU links
     resp.headers["Referrer-Policy"] = "no-referrer"
     if request.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
@@ -39,10 +38,12 @@ def health():
 @app.get("/api/version")
 def api_version():
     commit_sha = os.environ.get("VERCEL_GIT_COMMIT_SHA", "")[:7]
+    region = os.environ.get("VERCEL_REGION", "")
     return jsonify({
         "ok": True,
         "version": APP_VERSION,
         "commit": commit_sha,
+        "region": region,
     })
 
 
@@ -51,15 +52,29 @@ def api_scan():
     body = request.get_json(silent=True) or {}
     username = str(body.get("username", "")).strip()
     password = str(body.get("password", ""))
+    check_status = bool(body.get("check_status", False))
     try:
         client = VLUClient()
         client.login(username, password)
-        result = client.scan_surveys()
+        result = client.scan_surveys(check_status=check_status)
         return jsonify({"ok": True, **result})
     except VLUError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception as exc:
         return jsonify({"ok": False, "error": f"Lỗi hệ thống: {exc}"}), 500
+
+
+@app.post("/api/status")
+def api_status():
+    body = request.get_json(silent=True) or {}
+    url = str(body.get("url", "")).strip()
+    if not url.startswith("https://survey.vlu.edu.vn/"):
+        return (
+            jsonify({"ok": False, "error": "URL khảo sát không hợp lệ."}),
+            400,
+        )
+    info = inspect_survey_status(url)
+    return jsonify({"ok": True, **info})
 
 
 @app.post("/api/evaluate")

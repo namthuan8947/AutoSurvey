@@ -69,8 +69,12 @@ class VLUClient:
             "student_name": self.student_name,
         }
 
-    def scan_surveys(self) -> dict:
-        """Scan /Home/Marks -> /Home/ShowMark -> /Home/ShowMarkDetailToType -> /Home/HienFormKhaoSat."""
+    def scan_surveys(self, check_status: bool = False) -> dict:
+        """
+        Scan /Home/Marks -> /Home/ShowMark -> /Home/ShowMarkDetailToType -> /Home/HienFormKhaoSat.
+        By default check_status=False so scanning 40-100+ surveys completes in ~2 seconds without
+        hitting survey.vlu.edu.vn N times upfront; evaluate_survey() checks IsVoted automatically.
+        """
         marks_resp = self.session.get(f"{VLU_BASE}/Home/Marks", timeout=20)
         if "/Login" in marks_resp.url:
             raise VLUError("Phiên đăng nhập đã hết hạn.")
@@ -149,15 +153,20 @@ class VLUClient:
             for form_html, prog_name, course_ref in form_results:
                 self._parse_form_html(form_html, prog_name, course_ref, surveys, seen_keys)
 
-        # IMPORTANT: survey.vlu.edu.vn VoteIndex.aspx has a server-side static state race condition
-        # when multiple requests for the same student overlap! Always check sequentially over a
-        # single TCP keep-alive session (clearing cookies per lecturer) for both speed and 100% accuracy.
         if surveys:
-            keep_alive_sess = _build_session()
-            for item in surveys:
-                keep_alive_sess.cookies.clear()
-                status_info = inspect_survey_status(item["url"], sess=keep_alive_sess)
-                item.update(status_info)
+            if check_status:
+                keep_alive_sess = _build_session()
+                for item in surveys:
+                    keep_alive_sess.cookies.clear()
+                    status_info = inspect_survey_status(item["url"], sess=keep_alive_sess)
+                    item.update(status_info)
+            else:
+                for item in surveys:
+                    item.update({
+                        "status": "pending",
+                        "status_label": "Chưa đánh giá",
+                        "question_count": 0,
+                    })
 
         return {
             "student_id": self.student_id,
@@ -428,7 +437,12 @@ def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> di
             return {"ok": False, "status": "expired", "message": "Đợt đánh giá đã hết hạn."}
 
         if data.get("IsVoted") and not data.get("IsEditable"):
-            return {"ok": True, "status": "voted", "message": "Đã đánh giá trước đó."}
+            return {
+                "ok": True,
+                "status": "voted",
+                "already_voted": True,
+                "message": "Đã đánh giá trước đó (tự động bỏ qua).",
+            }
 
         answered_count = _fill_survey_answers(data, mode, custom_comment)
         base_aspx = url.split("?")[0]
