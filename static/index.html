@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VLU Auto Survey — Kiểm tra & Tự động Khảo sát</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">VLU</div>
+        <div>
+          <h1>VLU Auto Survey</h1>
+          <p>Kiểm tra &amp; tự động hoàn thành khảo sát học phần (online.vlu.edu.vn)</p>
+        </div>
+      </div>
+      <div id="studentBadge" class="student-badge hidden"></div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Login Card -->
+    <section class="card login-card">
+      <div class="card-header">
+        <h2>Đăng nhập Cổng thông tin Đào tạo VLU</h2>
+        <span class="hint">Tài khoản chỉ dùng trực tiếp trong phiên hiện tại, không lưu lên đĩa.</span>
+      </div>
+      <form id="loginForm" class="login-grid">
+        <div class="field">
+          <label for="username">Mã sinh viên (Tài khoản)</label>
+          <input id="username" name="username" type="text" placeholder="VD: 2277205000000" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="password">Mật khẩu</label>
+          <div class="password-wrap">
+            <input id="password" name="password" type="password" placeholder="Nhập mật khẩu..." autocomplete="current-password" required />
+            <button type="button" id="togglePwd" class="icon-btn" title="Hiện / ẩn mật khẩu">Hiện</button>
+          </div>
+        </div>
+        <div class="field field-action">
+          <button type="submit" id="btnScan" class="btn btn-primary">
+            <span class="btn-label">Kiểm tra khảo sát</span>
+          </button>
+        </div>
+      </form>
+      <div id="loginError" class="alert alert-error hidden"></div>
+    </section>
+
+    <!-- Results Section -->
+    <section id="resultsSection" class="hidden">
+      <!-- Stats + Config -->
+      <div class="grid-2">
+        <div class="card stats-card">
+          <h3>Tổng quan khảo sát</h3>
+          <div class="stats-row">
+            <div class="stat-box">
+              <div id="statTotal" class="stat-value">0</div>
+              <div class="stat-label">Tổng số phiếu</div>
+            </div>
+            <div class="stat-box stat-pending">
+              <div id="statPending" class="stat-value">0</div>
+              <div class="stat-label">Chưa đánh giá</div>
+            </div>
+            <div class="stat-box stat-done">
+              <div id="statDone" class="stat-value">0</div>
+              <div class="stat-label">Đã hoàn thành</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card config-card">
+          <h3>Cấu hình đánh giá (giống tool DanhGia)</h3>
+          <div class="config-grid">
+            <div class="field">
+              <label for="ratingMode">Mức đánh giá mặc định</label>
+              <select id="ratingMode">
+                <option value="max" selected>Mức 5 — Hoàn toàn đồng ý / Hoàn toàn hài lòng (Mặc định)</option>
+                <option value="high">Mức 4 — Đồng ý / Hài lòng</option>
+                <option value="random_4_5">Ngẫu nhiên mức 4 hoặc 5</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="customComment">Ý kiến khác (để trống = chọn "Không ý kiến")</label>
+              <input id="customComment" type="text" placeholder="Để trống để chọn '1. Không ý kiến' / 'Không có ý kiến góp ý'" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action Bar -->
+      <div class="card action-bar">
+        <div class="action-left">
+          <button type="button" id="btnAutoAll" class="btn btn-danger">
+            Tự động đánh giá tất cả (<span id="pendingBtnCount">0</span>)
+          </button>
+          <button type="button" id="btnRescan" class="btn btn-outline">Quét lại từ VLU</button>
+        </div>
+        <div id="progressWrap" class="progress-wrap hidden">
+          <div class="progress-text" id="progressText">Đang xử lý 0 / 0...</div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty State -->
+      <div id="emptyState" class="card empty-state hidden">
+        <div class="empty-icon">✓</div>
+        <h3>Không có khảo sát nào cần thực hiện!</h3>
+        <p>Tất cả các học phần trên trang <code>/Home/Marks</code> đều không yêu cầu khảo sát hoặc đã hoàn thành.</p>
+      </div>
+
+      <!-- Table -->
+      <div id="tableCard" class="card table-card hidden">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Môn học / Mã LHP</th>
+                <th>Giảng viên</th>
+                <th>Loại HP</th>
+                <th>Trạng thái</th>
+                <th class="col-actions">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody id="surveyTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Activity Log -->
+      <div id="logCard" class="card log-card hidden">
+        <div class="card-header">
+          <h3>Nhật ký thực hiện</h3>
+          <button type="button" id="btnClearLog" class="btn-link">Xóa log</button>
+        </div>
+        <ul id="logList" class="log-list"></ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
