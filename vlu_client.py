@@ -2,6 +2,7 @@ import html
 import json
 import random
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlparse
 
@@ -148,10 +149,14 @@ class VLUClient:
             for form_html, prog_name, course_ref in form_results:
                 self._parse_form_html(form_html, prog_name, course_ref, surveys, seen_keys)
 
+        # IMPORTANT: survey.vlu.edu.vn VoteIndex.aspx has a server-side static state race condition
+        # when multiple requests for the same student overlap! Always check sequentially over a
+        # single TCP keep-alive session (clearing cookies per lecturer) for both speed and 100% accuracy.
         if surveys:
-            with ThreadPoolExecutor(max_workers=10) as pool:
-                statuses = list(pool.map(lambda s: inspect_survey_status(s["url"]), surveys))
-            for item, status_info in zip(surveys, statuses):
+            keep_alive_sess = _build_session()
+            for item in surveys:
+                keep_alive_sess.cookies.clear()
+                status_info = inspect_survey_status(item["url"], sess=keep_alive_sess)
                 item.update(status_info)
 
         return {
@@ -252,9 +257,12 @@ def parse_survey_url(url: str) -> dict:
     return {k: v[0] if v else "" for k, v in qs.items()}
 
 
-def _open_survey_and_get_data(url: str) -> tuple[requests.Session, dict, dict]:
+def _open_survey_and_get_data(
+    url: str, sess: requests.Session | None = None
+) -> tuple[requests.Session, dict, dict]:
     params = parse_survey_url(url)
-    sess = _build_session()
+    if sess is None:
+        sess = _build_session()
 
     r_get = sess.get(url, timeout=20)
     if r_get.status_code != 200:
@@ -284,9 +292,9 @@ def _open_survey_and_get_data(url: str) -> tuple[requests.Session, dict, dict]:
     return sess, params, form_data
 
 
-def inspect_survey_status(url: str) -> dict:
+def inspect_survey_status(url: str, sess: requests.Session | None = None) -> dict:
     try:
-        _, _, data = _open_survey_and_get_data(url)
+        _, _, data = _open_survey_and_get_data(url, sess=sess)
         if data.get("_not_in_course"):
             return {
                 "status": "not_in_course",
@@ -322,18 +330,7 @@ def _pick_rating_answer(answers: list, mode: str) -> dict:
     return answers[-1]
 
 
-def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> dict:
-    """Automatically fill and submit a VLU survey via VoteIndex.aspx/SendAnswer."""
-    sess, params, data = _open_survey_and_get_data(url)
-    if data.get("_not_in_course"):
-        return {"ok": False, "status": "not_in_course", "message": "Không có đợt đánh giá."}
-
-    if data.get("IsExpired"):
-        return {"ok": False, "status": "expired", "message": "Đợt đánh giá đã hết hạn."}
-
-    if data.get("IsVoted") and not data.get("IsEditable"):
-        return {"ok": True, "status": "voted", "message": "Đã đánh giá trước đó."}
-
+def _fill_survey_answers(data: dict, mode: str, custom_comment: str) -> int:
     answered_count = 0
     for rt in data.get("RatingTemplates") or []:
         is_table = bool(rt.get("IsTable"))
@@ -409,39 +406,72 @@ def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> di
                     chosen = _pick_rating_answer(answers, mode)
                     q["ChoosenAnswer"] = chosen["Id"]
                     answered_count += 1
+    return answered_count
 
-    base_aspx = url.split("?")[0]
-    send_payload = {
-        "answerObject": json.dumps(data, ensure_ascii=False),
-        "informationContent": "{}",
-        "captchaText": "",
-        "classId": params.get("classId", "1"),
-        "sid": params.get("SID", ""),
-        "ProfessorID": params.get("ProfessorID", ""),
-    }
-    r_send = sess.post(
-        f"{base_aspx}/SendAnswer",
-        json=send_payload,
-        headers={"Content-Type": "application/json; charset=utf-8"},
-        timeout=25,
-    )
-    if r_send.status_code != 200:
-        return {
-            "ok": False,
-            "status": "error",
-            "message": f"Lỗi gửi đánh giá (HTTP {r_send.status_code}).",
-        }
 
-    result_d = r_send.json().get("d")
-    if result_d == "OK":
-        return {
-            "ok": True,
-            "status": "voted",
-            "message": f"Khảo sát thành công ({answered_count} câu hỏi).",
-            "answered_count": answered_count,
+def evaluate_survey(url: str, mode: str = "max", custom_comment: str = "") -> dict:
+    """
+    Fill, submit, and post-verify a VLU survey via VoteIndex.aspx/SendAnswer.
+    Includes up to 3 automatic retries with post-submission IsVoted verification
+    to guard against survey.vlu.edu.vn server-side race conditions.
+    """
+    sess = _build_session()
+    last_err = "Không xác nhận được trạng thái đã lưu trên VLU."
+
+    for attempt in range(3):
+        sess.cookies.clear()
+        _, params, data = _open_survey_and_get_data(url, sess=sess)
+        if data.get("_not_in_course"):
+            return {"ok": False, "status": "not_in_course", "message": "Không có đợt đánh giá."}
+
+        if data.get("IsExpired"):
+            return {"ok": False, "status": "expired", "message": "Đợt đánh giá đã hết hạn."}
+
+        if data.get("IsVoted") and not data.get("IsEditable"):
+            return {"ok": True, "status": "voted", "message": "Đã đánh giá trước đó."}
+
+        answered_count = _fill_survey_answers(data, mode, custom_comment)
+        base_aspx = url.split("?")[0]
+        send_payload = {
+            "answerObject": json.dumps(data, ensure_ascii=False),
+            "informationContent": "{}",
+            "captchaText": "",
+            "classId": params.get("classId", "1"),
+            "sid": params.get("SID", ""),
+            "ProfessorID": params.get("ProfessorID", ""),
         }
+        r_send = sess.post(
+            f"{base_aspx}/SendAnswer",
+            json=send_payload,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            timeout=25,
+        )
+        if r_send.status_code != 200:
+            last_err = f"Lỗi gửi đánh giá (HTTP {r_send.status_code})."
+            time.sleep(0.3)
+            continue
+
+        result_d = r_send.json().get("d")
+        if result_d != "OK":
+            last_err = f"Máy chủ trả về: {result_d}"
+            time.sleep(0.3)
+            continue
+
+        # Verify VLU actually persisted IsVoted=True for this exact lecturer!
+        sess.cookies.clear()
+        verify_status = inspect_survey_status(url, sess=sess)
+        if verify_status.get("status") == "voted":
+            return {
+                "ok": True,
+                "status": "voted",
+                "message": f"Khảo sát thành công ({answered_count} câu hỏi).",
+                "answered_count": answered_count,
+            }
+        last_err = "Máy chủ báo OK nhưng chưa lưu được phiếu, đang thử lại..."
+        time.sleep(0.4)
+
     return {
         "ok": False,
         "status": "error",
-        "message": f"Máy chủ trả về: {result_d}",
+        "message": last_err,
     }

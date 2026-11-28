@@ -1,4 +1,6 @@
-const EVAL_CONCURRENCY = 3;
+// Must evaluate sequentially (1 at a time) because survey.vlu.edu.vn VoteIndex.aspx
+// has a server-side static state race condition when multiple requests overlap!
+const EVAL_CONCURRENCY = 1;
 
 const state = {
   username: "",
@@ -399,12 +401,20 @@ async function evaluateBatch(indices, label = "tất cả") {
   await Promise.all(workers);
 
   state.busy = false;
-  els.progressText.textContent = `Hoàn tất (${label}): ${success} / ${indices.length} phiếu thành công!`;
+  els.progressText.textContent = `Hoàn tất (${label}): ${success} / ${indices.length} phiếu thành công! Đang kiểm tra lại từ VLU...`;
   addLog(
-    `Hoàn tất đánh giá (${label}): ${success}/${indices.length} phiếu thành công.`,
+    `Hoàn tất đánh giá (${label}): ${success}/${indices.length} phiếu thành công. Đang xác nhận lại trên VLU...`,
     success === indices.length ? "ok" : "err"
   );
   renderSurveys();
+
+  // Re-scan from online.vlu.edu.vn to confirm the course survey lock is completely cleared
+  if (state.username && state.password) {
+    await scanAccount();
+    if (state.surveys.length === 0) {
+      els.progressText.textContent = "Đã hoàn thành 100% — tất cả môn học đã mở khóa điểm!";
+    }
+  }
 }
 
 els.loginForm.addEventListener("submit", (e) => {

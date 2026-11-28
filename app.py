@@ -5,7 +5,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 
 from vlu_client import VLUClient, VLUError, evaluate_survey
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
