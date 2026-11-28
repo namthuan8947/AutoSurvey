@@ -3,6 +3,7 @@ const state = {
   password: "",
   studentName: "",
   surveys: [],
+  expandedCourses: new Set(),
   busy: false,
 };
 
@@ -28,7 +29,6 @@ const els = {
   progressFill: document.getElementById("progressFill"),
   emptyState: document.getElementById("emptyState"),
   tableCard: document.getElementById("tableCard"),
-  surveyTableBody: document.getElementById("surveyTableBody"),
   logCard: document.getElementById("logCard"),
   logList: document.getElementById("logList"),
   btnClearLog: document.getElementById("btnClearLog"),
@@ -85,6 +85,27 @@ function statusBadgeHtml(survey) {
   return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
 }
 
+function groupSurveysByCourse(surveys) {
+  const groups = new Map();
+  surveys.forEach((s, idx) => {
+    const cleanTitle = (s.course_title || s.sid || "Môn học")
+      .replace(/\s*\((Lý thuyết|Thực hành)\)\s*$/i, "")
+      .trim();
+    const key = `${cleanTitle}||${s.year_study || ""}||${s.term_id || ""}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        title: cleanTitle,
+        year_study: s.year_study,
+        term_id: s.term_id,
+        items: [],
+      });
+    }
+    groups.get(key).items.push({ survey: s, idx });
+  });
+  return Array.from(groups.values());
+}
+
 function renderSurveys() {
   const total = state.surveys.length;
   const pending = state.surveys.filter((s) => s.status === "pending").length;
@@ -106,39 +127,97 @@ function renderSurveys() {
   els.emptyState.classList.add("hidden");
   els.tableCard.classList.remove("hidden");
 
-  els.surveyTableBody.innerHTML = state.surveys
-    .map((s, idx) => {
-      const canRun = s.status === "pending" && !state.busy;
+  const groups = groupSurveysByCourse(state.surveys);
+
+  els.tableCard.innerHTML = groups
+    .map((group) => {
+      const isOpen = state.expandedCourses.has(group.key);
+      const groupPending = group.items.filter((x) => x.survey.status === "pending").length;
+      const groupDone = group.items.filter((x) => x.survey.status === "voted").length;
+      const summaryBadge =
+        groupPending > 0
+          ? `<span class="badge badge-pending">${groupPending} / ${group.items.length} chưa đánh giá</span>`
+          : `<span class="badge badge-voted">Đã hoàn thành (${groupDone}/${group.items.length})</span>`;
+
+      const rowsHtml = group.items
+        .map(({ survey: s, idx }, rowNum) => {
+          const canRun = s.status === "pending" && !state.busy;
+          return `
+            <tr>
+              <td>${rowNum + 1}</td>
+              <td>
+                <div class="course-name">${escapeHtml(s.professor_name)}</div>
+                <div class="sub-meta">MGV: ${escapeHtml(s.professor_id)}</div>
+              </td>
+              <td>
+                <div>${escapeHtml(s.course_type || "—")}</div>
+                <div class="sub-meta">${escapeHtml(s.sid)}</div>
+              </td>
+              <td>${statusBadgeHtml(s)}</td>
+              <td class="col-actions">
+                <div class="row-actions">
+                  <a class="link-ext" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">Mở phiếu</a>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    data-eval-idx="${idx}"
+                    ${canRun ? "" : "disabled"}
+                  >Đánh giá</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
       return `
-        <tr>
-          <td>${idx + 1}</td>
-          <td>
-            <div class="course-name">${escapeHtml(s.course_title)}</div>
-            <div class="sub-meta">${escapeHtml(s.sid)} · ${escapeHtml(s.year_study)} (${escapeHtml(s.term_id)})</div>
-          </td>
-          <td>
-            <div class="course-name">${escapeHtml(s.professor_name)}</div>
-            <div class="sub-meta">MGV: ${escapeHtml(s.professor_id)}</div>
-          </td>
-          <td>${escapeHtml(s.course_type || "—")}</td>
-          <td>${statusBadgeHtml(s)}</td>
-          <td class="col-actions">
-            <div class="row-actions">
-              <a class="link-ext" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">Mở phiếu</a>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                data-eval-idx="${idx}"
-                ${canRun ? "" : "disabled"}
-              >Đánh giá</button>
+        <div class="course-group ${isOpen ? "open" : ""}" data-course-key="${escapeHtml(group.key)}">
+          <button type="button" class="course-header" data-toggle-course="${escapeHtml(group.key)}">
+            <div class="course-header-left">
+              <span class="chevron">▶</span>
+              <div>
+                <div class="course-title">${escapeHtml(group.title)}</div>
+                <div class="sub-meta">${escapeHtml(group.year_study || "")}${group.term_id ? " · " + escapeHtml(group.term_id) : ""} · ${group.items.length} giảng viên</div>
+              </div>
             </div>
-          </td>
-        </tr>
+            <div class="course-header-right">
+              ${summaryBadge}
+            </div>
+          </button>
+          <div class="course-body">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>Giảng viên</th>
+                    <th>Loại HP / Mã LHP</th>
+                    <th>Trạng thái</th>
+                    <th class="col-actions">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       `;
     })
     .join("");
 
-  els.surveyTableBody.querySelectorAll("[data-eval-idx]").forEach((btn) => {
+  els.tableCard.querySelectorAll("[data-toggle-course]").forEach((headerBtn) => {
+    headerBtn.addEventListener("click", () => {
+      const key = headerBtn.getAttribute("data-toggle-course");
+      if (state.expandedCourses.has(key)) {
+        state.expandedCourses.delete(key);
+      } else {
+        state.expandedCourses.add(key);
+      }
+      renderSurveys();
+    });
+  });
+
+  els.tableCard.querySelectorAll("[data-eval-idx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const idx = Number(btn.getAttribute("data-eval-idx"));
       await evaluateOne(idx);
