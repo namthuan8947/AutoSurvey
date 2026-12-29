@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Auto Evaluate",
+  "version": "1.0",
+  "description": "Tự động đánh giá.",
+  "permissions": ["activeTab", "scripting"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.vlu.edu.vn/FrontEnd/*"],
+      "js": ["content.js"]
+    }
+  ]
+}
+

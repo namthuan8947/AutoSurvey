@@ -16,7 +16,7 @@ from vlu_client import (
     stream_batch_status,
 )
 
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.8.0"
 MAX_BATCH_SIZE = 12
 VN_TZ = timezone(timedelta(hours=7))
 

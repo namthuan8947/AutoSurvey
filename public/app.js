@@ -45,6 +45,10 @@ const els = {
   pingText: document.getElementById("pingText"),
   vluBlockBanner: document.getElementById("vluBlockBanner"),
   btnRetryPing: document.getElementById("btnRetryPing"),
+  btnToggleExtGuide: document.getElementById("btnToggleExtGuide"),
+  extGuideBox: document.getElementById("extGuideBox"),
+  btnCopyExtUrl: document.getElementById("btnCopyExtUrl"),
+  btnShowExtFallback: document.getElementById("btnShowExtFallback"),
 };
 
 // Restore non-sensitive rating preferences from localStorage
@@ -71,6 +75,8 @@ els.customComment.addEventListener("input", () => {
   } catch (_) {}
 });
 
+let manualBannerOpen = false;
+
 async function measurePing() {
   lastPingAt = Date.now();
   els.pingText.textContent = "Ping: đang đo...";
@@ -92,7 +98,9 @@ async function measurePing() {
       return;
     }
 
-    els.vluBlockBanner.classList.add("hidden");
+    if (!manualBannerOpen) {
+      els.vluBlockBanner.classList.add("hidden");
+    }
     els.pingText.textContent = `Web ${webMs}ms · VLU ${vluMs}ms`;
     const worst = Math.max(webMs, vluMs);
     els.pingDot.className = `ping-dot ${worst < 150 ? "good" : worst < 350 ? "warn" : "bad"}`;
@@ -103,7 +111,37 @@ async function measurePing() {
 }
 
 els.pingBadge.addEventListener("click", measurePing);
-els.btnRetryPing.addEventListener("click", measurePing);
+els.btnRetryPing.addEventListener("click", () => {
+  manualBannerOpen = false;
+  measurePing();
+});
+
+els.btnToggleExtGuide.addEventListener("click", () => {
+  const isHidden = els.extGuideBox.classList.toggle("hidden");
+  els.btnToggleExtGuide.textContent = isHidden ? "Xem hướng dẫn cài" : "Ẩn hướng dẫn";
+});
+
+els.btnShowExtFallback.addEventListener("click", () => {
+  manualBannerOpen = !manualBannerOpen;
+  if (manualBannerOpen) {
+    els.vluBlockBanner.classList.remove("hidden");
+    els.extGuideBox.classList.remove("hidden");
+    els.btnToggleExtGuide.textContent = "Ẩn hướng dẫn";
+    els.vluBlockBanner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } else {
+    els.vluBlockBanner.classList.add("hidden");
+  }
+});
+
+els.btnCopyExtUrl.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText("chrome://extensions");
+    els.btnCopyExtUrl.textContent = "Đã copy!";
+    setTimeout(() => {
+      els.btnCopyExtUrl.textContent = "Copy";
+    }, 1800);
+  } catch (_) {}
+});
 
 async function loadAppVersion() {
   try {

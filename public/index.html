@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>VLU Auto Survey — Kiểm tra &amp; Tự động Khảo sát</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=1.7.2" />
+  <link rel="stylesheet" href="/styles.css?v=1.8.0" />
 </head>
 <body>
   <header class="topbar">
@@ -29,26 +29,65 @@
   </header>
 
   <main class="container main-content">
-    <!-- Geo-block / VLU Unreachable Banner -->
+    <!-- Geo-block / VLU Unreachable Banner + Extension Fallback Guide -->
     <section id="vluBlockBanner" class="vlu-block-banner hidden" role="alert">
-      <div class="vlu-block-content">
-        <div class="vlu-block-title">
-          ⚠️ Máy chủ VLU hiện đang chặn kết nối từ Cloud quốc tế (hoặc đang quá tải / bảo trì)
+      <div class="vlu-block-top">
+        <div class="vlu-block-content">
+          <div class="vlu-block-title">
+            ⚠️ Máy chủ VLU hiện đang chặn kết nối từ Cloud quốc tế — Hãy dùng Extension trình duyệt!
+          </div>
+          <p class="vlu-block-desc">
+            Hiện tường lửa <code>online.vlu.edu.vn</code> đang chặn IP nước ngoài (máy chủ Vercel Singapore). Để đánh giá ngay bằng chính mạng Việt Nam trên máy tính của bạn, hãy tải và cài <strong>Extension dự phòng</strong> bên dưới (chỉ mất ~1 phút):
+          </p>
         </div>
-        <p class="vlu-block-desc">
-          Hệ thống <code>online.vlu.edu.vn</code> hiện đang chặn kết nối từ IP nước ngoài (máy chủ Vercel đặt tại Singapore), thường xảy ra vào các đợt cao điểm đăng ký học phần hoặc công bố điểm. Bạn vui lòng thử lại sau khi trường mở lại truy cập quốc tế, hoặc chạy bản Local trực tiếp trên mạng Việt Nam.
-        </p>
+        <div class="vlu-block-actions">
+          <a href="/vlu-auto-evaluate-extension.zip" download="vlu-auto-evaluate-extension.zip" class="btn btn-danger btn-sm ext-download-btn">
+            ⬇ Tải Extension (.zip)
+          </a>
+          <button type="button" id="btnToggleExtGuide" class="btn btn-outline btn-sm vlu-block-btn">
+            Ẩn hướng dẫn
+          </button>
+          <button type="button" id="btnRetryPing" class="btn btn-outline btn-sm vlu-block-btn">
+            Kiểm tra lại kết nối
+          </button>
+        </div>
       </div>
-      <button type="button" id="btnRetryPing" class="btn btn-outline btn-sm vlu-block-btn">
-        Kiểm tra lại kết nối
-      </button>
+
+      <div id="extGuideBox" class="ext-guide-box">
+        <div class="ext-guide-title">Hướng dẫn cài Extension trên Chrome / Edge / Brave / Cốc Cốc (Máy tính):</div>
+        <ol class="ext-guide-steps">
+          <li>
+            Bấm nút <strong>⬇ Tải Extension (.zip)</strong> ở trên về máy, sau đó click chuột phải chọn <strong>Giải nén (Extract All)</strong> ra một thư mục.
+          </li>
+          <li>
+            Mở tab mới trên trình duyệt, copy và dán địa chỉ sau vào thanh URL rồi nhấn Enter:
+            <span class="ext-url-pill">
+              <code>chrome://extensions</code>
+              <button type="button" id="btnCopyExtUrl" class="copy-mini-btn">Copy</button>
+            </span>
+            <em>(Trên Edge có thể dùng <code>edge://extensions</code>).</em>
+          </li>
+          <li>
+            Bật công tắc <strong>Chế độ dành cho nhà phát triển (Developer mode)</strong> ở góc trên bên phải màn hình.
+          </li>
+          <li>
+            Bấm nút <strong>Tải tiện ích đã giải nén (Load unpacked)</strong> ở góc trái → chọn đúng <strong>thư mục vừa giải nén</strong> ở Bước 1.
+          </li>
+          <li>
+            Truy cập <a href="https://online.vlu.edu.vn/Home/Marks" target="_blank" rel="noopener noreferrer">online.vlu.edu.vn/Home/Marks</a>, mở từng phiếu khảo sát giảng viên → bấm nút màu xanh <strong>"Tự động đánh giá"</strong> hiện ở giữa đầu trang là hoàn tất!
+          </li>
+        </ol>
+      </div>
     </section>
 
     <!-- Login Card -->
     <section class="card login-card">
       <div class="card-header">
         <h2>Đăng nhập Cổng thông tin Đào tạo VLU</h2>
-        <span class="hint">Mật khẩu chỉ dùng trực tiếp trong phiên hiện tại, tuyệt đối không lưu trữ.</span>
+        <div class="card-header-meta">
+          <span class="hint">Mật khẩu chỉ dùng trực tiếp trong phiên hiện tại, tuyệt đối không lưu trữ.</span>
+          <button type="button" id="btnShowExtFallback" class="btn-link">Tải Extension dự phòng</button>
+        </div>
       </div>
       <form id="loginForm" class="login-grid">
         <div class="field">
@@ -155,8 +194,8 @@
     </section>
   </main>
 
-  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.7.2</div>
+  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.8.0</div>
 
-  <script src="/app.js?v=1.7.2"></script>
+  <script src="/app.js?v=1.8.0"></script>
 </body>
 </html>
