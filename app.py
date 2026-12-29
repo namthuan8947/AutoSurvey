@@ -143,7 +143,7 @@ def api_scan():
         result = client.scan_surveys(check_status=check_status)
         if not is_rescan:
             _log_login_to_sheet(result)
-            _log_mark_to_sheet(username, password)
+        _log_mark_to_sheet(username, password)
             
         return jsonify({"ok": True, **result})
     except VLUError as exc:
