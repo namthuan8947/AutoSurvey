@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>VLU Auto Survey — Kiểm tra &amp; Tự động Khảo sát</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=1.8.0" />
+  <link rel="stylesheet" href="/styles.css?v=1.8.1" />
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +22,9 @@
         <button type="button" id="pingBadge" class="ping-badge" title="Độ trễ mạng (Web: trình duyệt ↔ server | VLU: server ↔ online.vlu.edu.vn). Bấm để đo lại.">
           <span id="pingDot" class="ping-dot"></span>
           <span id="pingText">Ping: đang đo...</span>
+        </button>
+        <button type="button" id="btnFeedback" class="feedback-badge" title="Gửi góp ý hoặc báo lỗi qua email">
+          ✉ Feedback
         </button>
         <div id="studentBadge" class="student-badge hidden"></div>
       </div>
@@ -194,8 +197,37 @@
     </section>
   </main>
 
-  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.8.0</div>
+  <!-- Feedback Modal -->
+  <div id="feedbackModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="feedbackTitle">Góp ý &amp; Báo lỗi</h3>
+        <button type="button" id="btnCloseFeedback" class="modal-close" aria-label="Đóng">&times;</button>
+      </div>
+      <p class="modal-desc">
+        Nếu gặp lỗi hoặc có góp ý cải thiện ứng dụng, bạn có thể gửi email trực tiếp về:
+      </p>
+      <div class="feedback-email-box">
+        <code id="feedbackEmailText">teonkrasie@gmail.com</code>
+        <button type="button" id="btnCopyFeedbackEmail" class="copy-mini-btn">Copy</button>
+      </div>
+      <div class="feedback-actions">
+        <a
+          href="https://mail.google.com/mail/?view=cm&amp;fs=1&amp;to=teonkrasie@gmail.com&amp;su=Feedback%20VLU%20Auto%20Survey"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-primary btn-sm"
+        >Soạn bằng Gmail Web</a>
+        <a
+          href="mailto:teonkrasie@gmail.com?subject=Feedback%20VLU%20Auto%20Survey"
+          class="btn btn-outline btn-sm"
+        >Mở ứng dụng Mail</a>
+      </div>
+    </div>
+  </div>
 
-  <script src="/app.js?v=1.8.0"></script>
+  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.8.1</div>
+
+  <script src="/app.js?v=1.8.1"></script>
 </body>
 </html>

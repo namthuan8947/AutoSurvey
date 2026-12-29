@@ -49,6 +49,10 @@ const els = {
   extGuideBox: document.getElementById("extGuideBox"),
   btnCopyExtUrl: document.getElementById("btnCopyExtUrl"),
   btnShowExtFallback: document.getElementById("btnShowExtFallback"),
+  btnFeedback: document.getElementById("btnFeedback"),
+  feedbackModal: document.getElementById("feedbackModal"),
+  btnCloseFeedback: document.getElementById("btnCloseFeedback"),
+  btnCopyFeedbackEmail: document.getElementById("btnCopyFeedbackEmail"),
 };
 
 // Restore non-sensitive rating preferences from localStorage
@@ -139,6 +143,36 @@ els.btnCopyExtUrl.addEventListener("click", async () => {
     els.btnCopyExtUrl.textContent = "Đã copy!";
     setTimeout(() => {
       els.btnCopyExtUrl.textContent = "Copy";
+    }, 1800);
+  } catch (_) {}
+});
+
+els.btnFeedback.addEventListener("click", () => {
+  els.feedbackModal.classList.remove("hidden");
+});
+
+els.btnCloseFeedback.addEventListener("click", () => {
+  els.feedbackModal.classList.add("hidden");
+});
+
+els.feedbackModal.addEventListener("click", (e) => {
+  if (e.target === els.feedbackModal) {
+    els.feedbackModal.classList.add("hidden");
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !els.feedbackModal.classList.contains("hidden")) {
+    els.feedbackModal.classList.add("hidden");
+  }
+});
+
+els.btnCopyFeedbackEmail.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText("teonkrasie@gmail.com");
+    els.btnCopyFeedbackEmail.textContent = "Đã copy!";
+    setTimeout(() => {
+      els.btnCopyFeedbackEmail.textContent = "Copy";
     }, 1800);
   } catch (_) {}
 });
