@@ -6,7 +6,7 @@
   <meta name="referrer" content="no-referrer" />
   <title>VLU Auto Survey — Kiểm tra &amp; Tự động Khảo sát</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-  <link rel="stylesheet" href="/styles.css?v=1.7.0" />
+  <link rel="stylesheet" href="/styles.css?v=1.7.2" />
 </head>
 <body>
   <header class="topbar">
@@ -29,6 +29,21 @@
   </header>
 
   <main class="container main-content">
+    <!-- Geo-block / VLU Unreachable Banner -->
+    <section id="vluBlockBanner" class="vlu-block-banner hidden" role="alert">
+      <div class="vlu-block-content">
+        <div class="vlu-block-title">
+          ⚠️ Máy chủ VLU hiện đang chặn kết nối từ Cloud quốc tế (hoặc đang quá tải / bảo trì)
+        </div>
+        <p class="vlu-block-desc">
+          Hệ thống <code>online.vlu.edu.vn</code> hiện đang chặn kết nối từ IP nước ngoài (máy chủ Vercel đặt tại Singapore), thường xảy ra vào các đợt cao điểm đăng ký học phần hoặc công bố điểm. Bạn vui lòng thử lại sau khi trường mở lại truy cập quốc tế, hoặc chạy bản Local trực tiếp trên mạng Việt Nam.
+        </p>
+      </div>
+      <button type="button" id="btnRetryPing" class="btn btn-outline btn-sm vlu-block-btn">
+        Kiểm tra lại kết nối
+      </button>
+    </section>
+
     <!-- Login Card -->
     <section class="card login-card">
       <div class="card-header">
@@ -140,8 +155,8 @@
     </section>
   </main>
 
-  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.7.0</div>
+  <div id="appVersion" class="version-badge" title="Phiên bản ứng dụng">v1.7.2</div>
 
-  <script src="/app.js?v=1.7.0"></script>
+  <script src="/app.js?v=1.7.2"></script>
 </body>
 </html>

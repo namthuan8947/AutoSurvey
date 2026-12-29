@@ -43,6 +43,8 @@ const els = {
   pingBadge: document.getElementById("pingBadge"),
   pingDot: document.getElementById("pingDot"),
   pingText: document.getElementById("pingText"),
+  vluBlockBanner: document.getElementById("vluBlockBanner"),
+  btnRetryPing: document.getElementById("btnRetryPing"),
 };
 
 // Restore non-sensitive rating preferences from localStorage
@@ -86,9 +88,11 @@ async function measurePing() {
     if (vluMs == null) {
       els.pingText.textContent = `Web ${webMs}ms · VLU lỗi`;
       els.pingDot.className = "ping-dot bad";
+      els.vluBlockBanner.classList.remove("hidden");
       return;
     }
 
+    els.vluBlockBanner.classList.add("hidden");
     els.pingText.textContent = `Web ${webMs}ms · VLU ${vluMs}ms`;
     const worst = Math.max(webMs, vluMs);
     els.pingDot.className = `ping-dot ${worst < 150 ? "good" : worst < 350 ? "warn" : "bad"}`;
@@ -99,6 +103,7 @@ async function measurePing() {
 }
 
 els.pingBadge.addEventListener("click", measurePing);
+els.btnRetryPing.addEventListener("click", measurePing);
 
 async function loadAppVersion() {
   try {

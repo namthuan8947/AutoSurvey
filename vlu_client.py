@@ -47,13 +47,17 @@ class VLUClient:
             raise VLUError("Vui lòng nhập đầy đủ Mã sinh viên và Mật khẩu.")
 
         try:
-            self.session.get(f"{VLU_BASE}/Login", timeout=20)
+            self.session.get(f"{VLU_BASE}/Login", timeout=(6, 20))
             resp = self.session.post(
                 f"{VLU_BASE}/Login",
                 data={"txtTaiKhoan": username, "txtMatKhau": password},
-                timeout=20,
+                timeout=(6, 20),
                 allow_redirects=True,
             )
+        except (requests.ConnectTimeout, requests.ConnectionError) as exc:
+            raise VLUError(
+                "Không thể kết nối tới online.vlu.edu.vn — hiện tường lửa VLU đang tạm chặn IP quốc tế / Cloud nước ngoài (như máy chủ Vercel Singapore) hoặc hệ thống trường đang bảo trì. Vui lòng thử lại sau khi trường mở lại kết nối quốc tế, hoặc chạy bản Local trên mạng tại Việt Nam."
+            ) from exc
         except requests.RequestException as exc:
             raise VLUError(f"Không thể kết nối tới online.vlu.edu.vn: {exc}") from exc
 
